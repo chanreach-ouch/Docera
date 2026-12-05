@@ -1,17 +1,24 @@
-import { Check, Search, X } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, FileStack, LayoutTemplate, Search, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { matchingGroups } from './tools';
 import { ToolIcon } from './ToolIcon';
 import { UploadArea } from './UploadArea';
-import { HeroIllustration } from './HeroIllustration';
 import { PopularTools } from './PopularTools';
 import { RecentDocuments } from './RecentDocuments';
 import { PromoCard } from './PromoCard';
 import type { SessionInfo } from '../../types/files';
 
 export function Dashboard({ session }: { session: SessionInfo }) {
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
   const [activeCategory, setActiveCategory] = useState<string>('all');
+
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q !== null) setSearch(q);
+  }, [searchParams]);
+
   const allGroups = matchingGroups(search);
 
   const filteredGroups = activeCategory === 'all'
@@ -20,44 +27,36 @@ export function Dashboard({ session }: { session: SessionInfo }) {
 
   return (
     <div className="approved-dashboard">
-      {/* Hero Section */}
-      <section className="approved-hero-section" aria-label="Hero Introduction">
+      {/* Workspace Workbench Header + Upload */}
+      <section className="approved-hero-section" aria-label="Workspace overview and upload">
         <div className="hero-left-col">
           <h1 className="hero-main-title">
-            All-in-one PDF solution for work and productivity
+            Document workspace
             <span className="visually-hidden"> Good work starts here.</span>
           </h1>
           <p className="hero-subtitle">
-            Edit, convert, compress, merge, sign, and more — fast, secure, and free.
+            Edit, convert, compress, sign, and OCR PDFs with full Khmer &amp; English Unicode support.
           </p>
-          <ul className="hero-check-list">
-            <li>
-              <span className="hero-check-icon">
-                <Check size={16} strokeWidth={2.5} aria-hidden="true" />
-              </span>
-              <span>Professional editing</span>
-            </li>
-            <li>
-              <span className="hero-check-icon">
-                <Check size={16} strokeWidth={2.5} aria-hidden="true" />
-              </span>
-              <span>Full Khmer &amp; English support</span>
-            </li>
-            <li>
-              <span className="hero-check-icon">
-                <Check size={16} strokeWidth={2.5} aria-hidden="true" />
-              </span>
-              <span>Your files stay private and secure</span>
-            </li>
-          </ul>
+          <div className="hero-quick-actions">
+            <Link to="/templates" className="hero-action-pill">
+              <LayoutTemplate size={15} aria-hidden="true" />
+              <span>Templates</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+            <Link to="/tools/batch" className="hero-action-pill">
+              <FileStack size={15} aria-hidden="true" />
+              <span>Batch Process</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+          <p className="hero-privacy-note">
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span>Originals stay intact; local tools run directly in your browser.</span>
+          </p>
         </div>
 
         <div className="hero-center-col">
           <UploadArea session={session} />
-        </div>
-
-        <div className="hero-right-col">
-          <HeroIllustration />
         </div>
       </section>
 
@@ -66,13 +65,13 @@ export function Dashboard({ session }: { session: SessionInfo }) {
         <>
           <PopularTools />
 
-          {/* Two-Column Bottom Section: Recent Documents + Promo Card */}
-          <section className="dashboard-bottom-split" aria-label="Recent documents and overview">
+          {/* Two-Column Bottom Section: Recent Documents + Session Overview */}
+          <section className="dashboard-bottom-split" aria-label="Recent documents and session overview">
             <div className="split-left-col">
               <RecentDocuments />
             </div>
             <div className="split-right-col">
-              <PromoCard />
+              <PromoCard session={session} />
             </div>
           </section>
         </>
@@ -84,7 +83,7 @@ export function Dashboard({ session }: { session: SessionInfo }) {
           <div>
             <h2 id="tools-heading" className="directory-title">All Document Tools</h2>
             <p className="directory-desc">
-              All 34 production-ready PDF utilities. Local tools execute 100% inside your browser.
+              {allGroups.reduce((acc, g) => acc + g.tools.length, 0)} PDF utilities. Local tools execute 100% inside your browser.
             </p>
           </div>
           <div className="directory-search-wrap">
@@ -156,8 +155,8 @@ export function Dashboard({ session }: { session: SessionInfo }) {
                 <ul className="deck-tool-list">
                   {group.tools.map(tool => (
                     <li key={tool.id} className="deck-tool-item">
-                      <a
-                        href={tool.to}
+                      <Link
+                        to={tool.to}
                         className="deck-tool-link"
                         title={tool.description}
                       >
@@ -171,7 +170,7 @@ export function Dashboard({ session }: { session: SessionInfo }) {
                           </div>
                           <span className="deck-tool-desc">{tool.description}</span>
                         </div>
-                      </a>
+                      </Link>
                     </li>
                   ))}
                 </ul>

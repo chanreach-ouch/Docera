@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Upload } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import { api } from '../services/api';
 import { fileSize } from '../services/format';
 
@@ -18,14 +18,33 @@ export function SourcePdfPicker({
   label?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
   const filesQuery = useQuery({ queryKey: ['files'], queryFn: api.files });
 
+  function handleDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f && (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))) {
+      onChange({ kind: 'local', file: f, name: f.name, size: f.size });
+    }
+  }
+
   return (
-    <div className="source-picker">
+    <div
+      className={`source-picker ${dragging ? 'is-dragging' : ''}`}
+      onDragOver={e => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={handleDrop}
+    >
       <div className="tool-panel-actions">
         <button type="button" className="button primary" onClick={() => inputRef.current?.click()}>
-          <Upload size={16} /> {label}
+          <Upload size={16} aria-hidden="true" /> {label}
         </button>
+        <span className="source-picker-hint">or drag and drop a PDF file here</span>
         <input
           ref={inputRef}
           type="file"
@@ -39,7 +58,7 @@ export function SourcePdfPicker({
         />
         {value && (
           <span className="badge available">
-            <FileText size={13} />&nbsp;{value.name} · {fileSize(value.size)}
+            <FileText size={13} aria-hidden="true" />&nbsp;{value.name} · {fileSize(value.size)}
           </span>
         )}
       </div>

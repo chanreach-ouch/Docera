@@ -1,30 +1,35 @@
-import { Check, Crown } from 'lucide-react';
+import { ArrowRight, Clock, HardDrive, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { fileSize } from '../../services/format';
+import type { SessionInfo } from '../../types/files';
 
-export function PromoCard() {
+export function PromoCard({ session }: { session?: SessionInfo }) {
+  const maxFile = session ? fileSize(session.max_upload_bytes) : '25 MB';
+  const retentionHours = session ? Math.round(session.retention_seconds / 3600) : 24;
+
   return (
-    <div className="approved-promo-card">
+    <aside className="approved-promo-card" aria-label="Session parameters">
       <div className="promo-header">
-        <Crown size={20} className="promo-crown-icon" aria-hidden="true" />
-        <h3 className="promo-title">Everything you need. Free with Docera.</h3>
+        <ShieldCheck size={18} className="promo-crown-icon" aria-hidden="true" />
+        <h3 className="promo-title">Private Session</h3>
       </div>
-      <ul className="promo-bullets">
-        <li>
-          <Check size={16} className="promo-check-icon" aria-hidden="true" />
-          <span>Professional PDF editing &amp; direct text typing</span>
-        </li>
-        <li>
-          <Check size={16} className="promo-check-icon" aria-hidden="true" />
-          <span>Full Khmer &amp; English Unicode support</span>
-        </li>
-        <li>
-          <Check size={16} className="promo-check-icon" aria-hidden="true" />
-          <span>100% private in-browser document processing</span>
-        </li>
-      </ul>
-      <Link to="/#tools" className="approved-promo-btn">
-        Explore All Tools
+      <dl className="session-facts-list">
+        <div className="session-fact-row">
+          <dt><HardDrive size={14} aria-hidden="true" /> Max file size</dt>
+          <dd>{maxFile}</dd>
+        </div>
+        <div className="session-fact-row">
+          <dt><Clock size={14} aria-hidden="true" /> Auto-cleanup</dt>
+          <dd>{retentionHours}h ephemeral</dd>
+        </div>
+      </dl>
+      <p className="promo-note">
+        Merge, split, organize, and annotate run locally in your browser without uploading edits.
+      </p>
+      <Link to="/settings" className="approved-promo-btn">
+        <span>Session Settings</span>
+        <ArrowRight size={14} aria-hidden="true" />
       </Link>
-    </div>
+    </aside>
   );
 }

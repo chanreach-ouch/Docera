@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   ArrowRightLeft, ChevronDown, Edit3, FileCheck2, Folder,
   Grid2X2, Home, Layers, Minimize2, ScanText, Scissors,
-  Settings2, Shield,
+  Settings2, Shield, X,
 } from 'lucide-react';
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Brand } from '../components/Brand';
@@ -94,12 +94,49 @@ function Settings({ session }: { session: SessionInfo }) {
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ session, children }: { session?: SessionInfo; children: React.ReactNode }) {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const location = useLocation();
+  const filesQuery = useQuery({ queryKey: ['files'], queryFn: api.files });
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
+
+  const files = filesQuery.data?.files ?? [];
+  const usedBytes = files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
+  const quotaBytes = session?.session_quota_bytes ?? 250 * 1024 * 1024;
+  const usedPct = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
+
   return (
     <div className="app-shell">
-      <aside className="sidebar docera-sidebar" aria-label="Sidebar navigation">
+      {mobileNavOpen && (
+        <div
+          className="sidebar-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+      <aside className={`sidebar docera-sidebar ${mobileNavOpen ? 'is-mobile-open' : ''}`} aria-label="Sidebar navigation">
         <div className="sidebar-brand-wrap">
           <Brand />
+          <button
+            type="button"
+            className="sidebar-mobile-close"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
         <nav aria-label="Main navigation">
           <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
@@ -173,12 +210,24 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="sidebar-storage-card">
             <div className="storage-card-header">
               <Folder size={16} className="storage-icon" aria-hidden="true" />
-              <span className="storage-title">Storage</span>
+              <span className="storage-title">Session Storage</span>
             </div>
-            <div className="storage-meter-track" role="progressbar" aria-valuenow={24} aria-valuemin={0} aria-valuemax={100}>
-              <div className="storage-meter-fill" style={{ width: '24%' }} />
+            <div
+              className="storage-meter-track"
+              role="progressbar"
+              aria-label="Session storage used"
+              aria-valuenow={usedPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="storage-meter-fill"
+                style={{ transform: `scaleX(${Math.max(0.02, usedPct / 100)})` }}
+              />
             </div>
-            <div className="storage-meta-text">2.4 GB of 10 GB used</div>
+            <div className="storage-meta-text">
+              {fileSize(usedBytes)} of {fileSize(quotaBytes)} · {files.length} {files.length === 1 ? 'file' : 'files'}
+            </div>
           </div>
 
           <NavLink to="/settings" className={({ isActive }) => `settings-link ${isActive ? 'active' : ''}`}>
@@ -189,16 +238,16 @@ function Shell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="main-viewport">
-        <TopNav />
+        <TopNav onOpenMobileNav={() => setMobileNavOpen(true)} />
         {children}
       </div>
     </div>
   );
 }
 
-function ToolRoute({ children }: { children: React.ReactNode }) {
+function ToolRoute({ session, children }: { session?: SessionInfo; children: React.ReactNode }) {
   return (
-    <Shell>
+    <Shell session={session}>
       <main id="main-content" className="tool-main-content">
         <Suspense fallback={<div className="boot-state" role="status">Loading tool…</div>}>
           {children}
@@ -220,17 +269,17 @@ export function App() {
   return <><a className="skip-link" href="#main-content">Skip to content</a><Routes>
     <Route path="/documents/:id" element={<main id="main-content"><Suspense fallback={<div className="boot-state" role="status">Loading PDF viewer…</div>}><PdfViewer /></Suspense></main>} />
     <Route path="/documents/:id/edit" element={<main id="main-content"><Suspense fallback={<div className="boot-state" role="status">Loading PDF editor…</div>}><PdfEditor /></Suspense></main>} />
-    <Route path="/" element={<Shell><main id="main-content"><Dashboard session={session.data} /></main></Shell>} />
-    <Route path="/tools/organize" element={<ToolRoute><OrganizeWorkspace /></ToolRoute>} />
-    <Route path="/tools/customize" element={<ToolRoute><CustomizeWorkspace /></ToolRoute>} />
-    <Route path="/tools/compress" element={<ToolRoute><CompressWorkspace /></ToolRoute>} />
-    <Route path="/tools/convert" element={<ToolRoute><ConvertWorkspace /></ToolRoute>} />
-    <Route path="/tools/ocr" element={<ToolRoute><OcrWorkspace /></ToolRoute>} />
-    <Route path="/tools/forms-sign" element={<ToolRoute><FormsSignWorkspace /></ToolRoute>} />
-    <Route path="/tools/security" element={<ToolRoute><SecurityWorkspace /></ToolRoute>} />
-    <Route path="/tools/batch" element={<ToolRoute><BatchWorkspace /></ToolRoute>} />
-    <Route path="/templates" element={<ToolRoute><TemplatesView /></ToolRoute>} />
-    <Route path="/settings" element={<Shell><Settings session={session.data} /></Shell>} />
+    <Route path="/" element={<Shell session={session.data}><main id="main-content"><Dashboard session={session.data} /></main></Shell>} />
+    <Route path="/tools/organize" element={<ToolRoute session={session.data}><OrganizeWorkspace /></ToolRoute>} />
+    <Route path="/tools/customize" element={<ToolRoute session={session.data}><CustomizeWorkspace /></ToolRoute>} />
+    <Route path="/tools/compress" element={<ToolRoute session={session.data}><CompressWorkspace /></ToolRoute>} />
+    <Route path="/tools/convert" element={<ToolRoute session={session.data}><ConvertWorkspace /></ToolRoute>} />
+    <Route path="/tools/ocr" element={<ToolRoute session={session.data}><OcrWorkspace /></ToolRoute>} />
+    <Route path="/tools/forms-sign" element={<ToolRoute session={session.data}><FormsSignWorkspace /></ToolRoute>} />
+    <Route path="/tools/security" element={<ToolRoute session={session.data}><SecurityWorkspace /></ToolRoute>} />
+    <Route path="/tools/batch" element={<ToolRoute session={session.data}><BatchWorkspace /></ToolRoute>} />
+    <Route path="/templates" element={<ToolRoute session={session.data}><TemplatesView /></ToolRoute>} />
+    <Route path="/settings" element={<Shell session={session.data}><Settings session={session.data} /></Shell>} />
     <Route path="*" element={<Suspense fallback={<div className="boot-state" role="status">Loading…</div>}><NotFoundView /></Suspense>} />
   </Routes></>;
 }

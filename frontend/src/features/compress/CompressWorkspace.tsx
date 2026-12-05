@@ -42,15 +42,13 @@ export function CompressWorkspace() {
     }
   }
 
-  const originalBytes = source ? source.size : 12.4 * 1024 * 1024;
-
-  const estimatedBytes = preset === 'compact'
-    ? Math.round(originalBytes * 0.25)
+  const presetSummary = preset === 'compact'
+    ? 'Aggressive image downsampling (96 DPI) for smallest file size'
     : preset === 'balanced'
-    ? Math.round(originalBytes * 0.45)
-    : Math.round(originalBytes * 0.85);
+    ? 'Balanced image optimization (150 DPI) and stream compression'
+    : 'Lossless structural optimization without image recompression';
 
-  const estimatedReduction = preset === 'compact' ? 75 : preset === 'balanced' ? 55 : 15;
+  const targetRange = preset === 'compact' ? '60–80%' : preset === 'balanced' ? '35–60%' : '5–20%';
 
   return (
     <div className="approved-tool-page">
@@ -86,7 +84,7 @@ export function CompressWorkspace() {
               <div className="selected-file-info">
                 <span className="selected-filename">{source.name}</span>
                 <span className="selected-file-meta">
-                  {fileSize(source.size)} • 28 pages
+                  {fileSize(source.size)} · {source.kind === 'session' ? 'Workspace file' : 'Local file'}
                 </span>
               </div>
             </div>
@@ -191,24 +189,31 @@ export function CompressWorkspace() {
           </div>
         </div>
 
-        {/* Right: Estimated Result Card */}
+        {/* Right: Compression Profile / Size Summary */}
         <div className="compress-estimate-col">
           <div className="estimate-result-card">
-            <h3 className="estimate-card-title">Estimated result</h3>
-            <div className="estimate-rows">
-              <div className="estimate-row">
-                <span className="estimate-label">Original size</span>
-                <span className="estimate-value">{fileSize(originalBytes)}</span>
+            <h3 className="estimate-card-title">{source ? 'Document summary' : 'Compression profile'}</h3>
+            {source ? (
+              <div className="estimate-rows">
+                <div className="estimate-row">
+                  <span className="estimate-label">Original size</span>
+                  <span className="estimate-value">{fileSize(source.size)}</span>
+                </div>
+                <div className="estimate-row">
+                  <span className="estimate-label">Selected preset</span>
+                  <span className="estimate-value" style={{ textTransform: 'capitalize' }}>{preset}</span>
+                </div>
+                <div className="estimate-row highlight-row">
+                  <span className="estimate-label">Typical reduction</span>
+                  <span className="estimate-reduction-value">{targetRange}</span>
+                </div>
               </div>
-              <div className="estimate-row">
-                <span className="estimate-label">Estimated size</span>
-                <span className="estimate-value">≈ {fileSize(estimatedBytes)}</span>
+            ) : (
+              <div className="estimate-empty">
+                <p className="estimate-empty-desc">{presetSummary}</p>
+                <p className="estimate-empty-hint">Select a PDF above to check its size and compress it.</p>
               </div>
-              <div className="estimate-row highlight-row">
-                <span className="estimate-label">Reduction</span>
-                <span className="estimate-reduction-value">≈ {estimatedReduction}%</span>
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

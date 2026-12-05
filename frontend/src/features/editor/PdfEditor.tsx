@@ -755,7 +755,7 @@ export default function PdfEditor() {
                 <Highlighter size={13} /> Annotate
               </button>
               <Link
-                to={data ? `/organize?file_id=${data.id}` : '/organize'}
+                to={data ? `/tools/organize?file_id=${data.id}` : '/tools/organize'}
                 className="editor-mode-tab"
                 title="Organize, merge, and split PDF pages"
               >
