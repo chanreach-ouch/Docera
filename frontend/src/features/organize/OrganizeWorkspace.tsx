@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, Copy, Download, FilePlus2,
-  FileText, Layers, Plus, RotateCcw, RotateCw, Scissors, ShieldCheck, Trash2, Upload,
+  FileText, Layers, Plus, RotateCcw, RotateCw, Scissors, Trash2, Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -330,21 +330,85 @@ export function OrganizeWorkspace({ initialMode = 'merge' }: { initialMode?: Org
     }
   }
 
-  return <div className="dashboard">
-    <header className="workspace-header">
-      <Link className="text-link" to="/"><ArrowLeft size={16} /> Back to workspace</Link>
-      <span className="badge available"><ShieldCheck size={13} aria-hidden="true" />&nbsp;Local browser processing — files stay on device</span>
-    </header>
-    <div className="dashboard-content">
-      <div className="page-heading">
-        <h1>Organize PDFs</h1>
-        <p>Merge, split, extract, reorder, rotate, duplicate, and insert pages directly in your browser.</p>
-      </div>
+  return (
+    <div className="approved-tool-page">
+      {/* Breadcrumb */}
+      <nav className="approved-breadcrumb" aria-label="Breadcrumb">
+        <Link to="/" className="breadcrumb-brand">
+          <span className="breadcrumb-dot" />
+          Docera
+        </Link>
+        <span className="breadcrumb-separator" aria-hidden="true">&gt;</span>
+        <span className="breadcrumb-current">Organize & Merge PDF</span>
+      </nav>
 
-      <div className="tool-tabs" role="tablist" aria-label="Organization tools">
-        <button role="tab" aria-selected={mode === 'merge'} className={`button ${mode === 'merge' ? 'primary' : 'secondary'} small`} onClick={() => { setMode('merge'); setError(null); setStatusMsg(null); }}><Layers size={15} /> Merge PDFs</button>
-        <button role="tab" aria-selected={mode === 'split'} className={`button ${mode === 'split' ? 'primary' : 'secondary'} small`} onClick={() => { setMode('split'); setError(null); setStatusMsg(null); }}><Scissors size={15} /> Split & Extract</button>
-        <button role="tab" aria-selected={mode === 'pages'} className={`button ${mode === 'pages' ? 'primary' : 'secondary'} small`} onClick={() => { setMode('pages'); setError(null); setStatusMsg(null); }}><FilePlus2 size={15} /> Organize Pages</button>
+      {/* Header */}
+      <header className="approved-tool-header">
+        <div className="tool-header-icon-wrap" style={{ background: '#FFEDD5', color: '#EA580C' }}>
+          <Layers size={24} aria-hidden="true" />
+        </div>
+        <div className="tool-header-text">
+          <h1 className="approved-tool-title">Organize, Merge & Split PDF</h1>
+          <p className="approved-tool-subtitle">
+            Merge multiple PDFs, split documents, reorder, rotate, duplicate, or insert pages directly in your browser.
+          </p>
+        </div>
+      </header>
+
+      {/* Segmented Mode Tabs */}
+      <div
+        className="tool-tabs"
+        role="tablist"
+        aria-label="Organization tools"
+        style={{
+          display: 'flex',
+          gap: 6,
+          marginBottom: 16,
+          background: 'var(--bg-subtle)',
+          padding: 4,
+          borderRadius: 10,
+          border: '1px solid var(--border-default)',
+        }}
+      >
+        <button
+          role="tab"
+          aria-selected={mode === 'merge'}
+          className={`button small ${mode === 'merge' ? 'primary' : 'quiet'}`}
+          style={{ flex: 1, borderRadius: 8, fontWeight: mode === 'merge' ? 600 : 500 }}
+          onClick={() => {
+            setMode('merge');
+            setError(null);
+            setStatusMsg(null);
+          }}
+        >
+          <Layers size={14} style={{ marginRight: 6 }} /> Merge PDFs
+        </button>
+        <button
+          role="tab"
+          aria-selected={mode === 'split'}
+          className={`button small ${mode === 'split' ? 'primary' : 'quiet'}`}
+          style={{ flex: 1, borderRadius: 8, fontWeight: mode === 'split' ? 600 : 500 }}
+          onClick={() => {
+            setMode('split');
+            setError(null);
+            setStatusMsg(null);
+          }}
+        >
+          <Scissors size={14} style={{ marginRight: 6 }} /> Split & Extract
+        </button>
+        <button
+          role="tab"
+          aria-selected={mode === 'pages'}
+          className={`button small ${mode === 'pages' ? 'primary' : 'quiet'}`}
+          style={{ flex: 1, borderRadius: 8, fontWeight: mode === 'pages' ? 600 : 500 }}
+          onClick={() => {
+            setMode('pages');
+            setError(null);
+            setStatusMsg(null);
+          }}
+        >
+          <FilePlus2 size={14} style={{ marginRight: 6 }} /> Organize & Reorder Pages
+        </button>
       </div>
 
       {sessionFiles.data?.files.length ? (
@@ -548,5 +612,5 @@ export function OrganizeWorkspace({ initialMode = 'merge' }: { initialMode?: Org
         </section>
       )}
     </div>
-  </div>;
+  );
 }

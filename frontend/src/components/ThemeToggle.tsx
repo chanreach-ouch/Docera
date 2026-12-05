@@ -7,7 +7,7 @@ export function ThemeToggle() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'light';
     try {
-      const saved = localStorage.getItem('docera-theme');
+      const saved = localStorage.getItem('docera-theme') || localStorage.getItem('theme');
       if (saved === 'light' || saved === 'dark') return saved;
       if (typeof window.matchMedia === 'function') {
         return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -20,8 +20,10 @@ export function ThemeToggle() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.style.colorScheme = theme;
     try {
       localStorage.setItem('docera-theme', theme);
+      localStorage.setItem('theme', theme);
     } catch {
       // ignore
     }

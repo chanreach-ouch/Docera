@@ -1594,16 +1594,36 @@ export default function PdfEditor() {
 
                   <div className="prop-row">
                     <span className="prop-label">Size</span>
-                    <input
-                      type="number"
-                      min={6}
-                      max={120}
-                      step={0.5}
-                      value={editingFontSize}
-                      onChange={e => setEditingFontSize(Number(e.target.value))}
-                      style={{ width: 70 }}
-                    />
-                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>pt</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="button quiet small"
+                        style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
+                        onClick={() => setEditingFontSize(s => Math.max(6, s - 1))}
+                        title="Decrease font size"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min={6}
+                        max={120}
+                        step={0.5}
+                        value={editingFontSize}
+                        onChange={e => setEditingFontSize(Number(e.target.value))}
+                        style={{ width: 50, textAlign: 'center', height: 26, padding: '2px 4px' }}
+                      />
+                      <button
+                        type="button"
+                        className="button quiet small"
+                        style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
+                        onClick={() => setEditingFontSize(s => Math.min(120, s + 1))}
+                        title="Increase font size"
+                      >
+                        +
+                      </button>
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginLeft: 2 }}>pt</span>
+                    </div>
                   </div>
 
                   <div className="prop-row">
@@ -1685,9 +1705,26 @@ export default function PdfEditor() {
               )}
 
               {tool !== 'edit-text' && !selectedObjects.length && (
-                <div className="inspector-empty-state">
-                  <Move size={24} strokeWidth={1.5} className="muted" />
-                  <p>Select any text, shape, image, or annotation on the canvas to inspect and edit its properties.</p>
+                <div className="inspector-empty-state" style={{ padding: '24px 16px', textAlign: 'center' }}>
+                  <div style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--brand-light)', color: 'var(--brand-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
+                    <Move size={20} strokeWidth={1.75} />
+                  </div>
+                  <h4 style={{ margin: '0 0 4px', fontSize: 13, fontWeight: 600 }}>No element selected</h4>
+                  <p style={{ margin: '0 0 16px', fontSize: 12, color: 'var(--ink-secondary)' }}>Click any text, image, shape, or annotation on the canvas to inspect its properties.</p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                    <button type="button" className="button quiet small" style={{ width: '100%', justifyContent: 'flex-start', gap: 8 }} onClick={() => setTool('text')}>
+                      <Type size={14} /> Add Text Overlay
+                    </button>
+                    <button type="button" className="button quiet small" style={{ width: '100%', justifyContent: 'flex-start', gap: 8 }} onClick={() => setShowSigModal(true)}>
+                      <Signature size={14} /> Draw Signature
+                    </button>
+                    <button type="button" className="button quiet small" style={{ width: '100%', justifyContent: 'flex-start', gap: 8 }} onClick={() => setTool('rect')}>
+                      <Square size={14} /> Add Rectangle
+                    </button>
+                    <button type="button" className="button quiet small" style={{ width: '100%', justifyContent: 'flex-start', gap: 8 }} onClick={() => setTool('note')}>
+                      <StickyNote size={14} /> Add Sticky Note
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1780,10 +1817,38 @@ export default function PdfEditor() {
                           <option value="Courier">Courier (Monospace)</option>
                         </select>
                       </label>
-                      <label className="prop-field">
-                        <span>Font size ({primarySelected.fontSize || 14} pt)</span>
-                        <input type="range" min={8} max={72} value={primarySelected.fontSize || 14} onChange={e => updateSelected({ fontSize: Number(e.target.value) })} />
-                      </label>
+                      <div className="prop-row">
+                        <span className="prop-label">Font size</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="button quiet small"
+                            style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
+                            onClick={() => updateSelected({ fontSize: Math.max(8, (primarySelected.fontSize || 14) - 1) })}
+                            title="Decrease font size"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={8}
+                            max={72}
+                            value={primarySelected.fontSize || 14}
+                            onChange={e => updateSelected({ fontSize: Number(e.target.value) })}
+                            style={{ width: 50, textAlign: 'center', height: 26, padding: '2px 4px' }}
+                          />
+                          <button
+                            type="button"
+                            className="button quiet small"
+                            style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
+                            onClick={() => updateSelected({ fontSize: Math.min(72, (primarySelected.fontSize || 14) + 1) })}
+                            title="Increase font size"
+                          >
+                            +
+                          </button>
+                          <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginLeft: 2 }}>pt</span>
+                        </div>
+                      </div>
                       <div className="prop-row">
                         <span className="prop-label">Alignment</span>
                         <div className="document-actions">
@@ -1844,61 +1909,64 @@ export default function PdfEditor() {
                 </div>
               )}
 
-              <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '14px 0' }} />
-
-              <div className="prop-group">
-                <div className="panel-heading">
-                  <h4 style={{ margin: 0, fontSize: 13 }}><Wrench size={13} /> Native stream editor (Page {page})</h4>
-                  <button className="button quiet small" disabled={nativeLoading || !sourceBytes} onClick={() => void inspectNativePage()}>
-                    <Search size={13} /> Inspect
-                  </button>
-                </div>
-                <p className="muted" style={{ fontSize: 12, margin: '4px 0 8px' }}>
-                  Inspects and replaces text operators in the underlying PDF stream. Subset and CID fonts are protected from glyph corruption.
-                </p>
-
-                {nativeRuns.length > 0 && (
-                  <ul className="native-list">
-                    {nativeRuns.map(run => (
-                      <li key={run.op_index}>
-                        <div style={{ fontSize: 12 }}>
-                          <strong>{run.text}</strong>
-                          <small style={{ display: 'block', color: 'var(--ink-muted)' }}>
-                            {run.editable ? `Editable · ${run.font || 'Font'}` : `Unsupported: ${run.reason}`}
-                          </small>
-                        </div>
-                        {run.editable && (
-                          <button className="text-link" style={{ fontSize: 12 }} onClick={() => setEditingRun({ op_index: run.op_index, text: run.text })}>Edit</button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {editingRun && (
-                  <div className="prop-group" style={{ marginTop: 8, padding: 8, background: 'var(--bg-subtle)', borderRadius: 6 }}>
-                    <input type="text" value={editingRun.text} onChange={e => setEditingRun({ ...editingRun, text: e.target.value })} />
-                    <div className="tool-panel-actions">
-                      <button className="button primary small" disabled={nativeLoading} onClick={() => void applyNativeTextReplace()}>Apply stream edit</button>
-                      <button className="button quiet small" onClick={() => setEditingRun(null)}>Cancel</button>
-                    </div>
+              <details className="advanced-stream-details" style={{ margin: '14px 0 0', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}>
+                  <Wrench size={13} /> Advanced: PDF Content Stream Inspector
+                </summary>
+                <div className="prop-group" style={{ marginTop: 8 }}>
+                  <div className="panel-heading">
+                    <h4 style={{ margin: 0, fontSize: 13 }}>Native stream editor (Page {page})</h4>
+                    <button className="button quiet small" disabled={nativeLoading || !sourceBytes} onClick={() => void inspectNativePage()}>
+                      <Search size={13} /> Inspect
+                    </button>
                   </div>
-                )}
+                  <p className="muted" style={{ fontSize: 12, margin: '4px 0 8px' }}>
+                    Inspects and replaces text operators in the underlying PDF stream. Subset and CID fonts are protected from glyph corruption.
+                  </p>
 
-                {nativeImages.length > 0 && (
-                  <div style={{ marginTop: 8 }}>
-                    <small className="muted">Embedded images on page {page}:</small>
+                  {nativeRuns.length > 0 && (
                     <ul className="native-list">
-                      {nativeImages.map(img => (
-                        <li key={img.op_index}>
-                          <span style={{ fontSize: 12 }}>{img.name} ({img.width}×{img.height})</span>
-                          <button className="text-link" style={{ fontSize: 12, color: 'var(--rust)' }} onClick={() => void applyNativeImageDelete(img.op_index)}>Remove</button>
+                      {nativeRuns.map(run => (
+                        <li key={run.op_index}>
+                          <div style={{ fontSize: 12 }}>
+                            <strong>{run.text}</strong>
+                            <small style={{ display: 'block', color: 'var(--ink-muted)' }}>
+                              {run.editable ? `Editable · ${run.font || 'Font'}` : `Unsupported: ${run.reason}`}
+                            </small>
+                          </div>
+                          {run.editable && (
+                            <button className="text-link" style={{ fontSize: 12 }} onClick={() => setEditingRun({ op_index: run.op_index, text: run.text })}>Edit</button>
+                          )}
                         </li>
                       ))}
                     </ul>
-                  </div>
-                )}
-              </div>
+                  )}
+
+                  {editingRun && (
+                    <div className="prop-group" style={{ marginTop: 8, padding: 8, background: 'var(--bg-subtle)', borderRadius: 6 }}>
+                      <input type="text" value={editingRun.text} onChange={e => setEditingRun({ ...editingRun, text: e.target.value })} />
+                      <div className="tool-panel-actions">
+                        <button className="button primary small" disabled={nativeLoading} onClick={() => void applyNativeTextReplace()}>Apply stream edit</button>
+                        <button className="button quiet small" onClick={() => setEditingRun(null)}>Cancel</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {nativeImages.length > 0 && (
+                    <div style={{ marginTop: 8 }}>
+                      <small className="muted">Embedded images on page {page}:</small>
+                      <ul className="native-list">
+                        {nativeImages.map(img => (
+                          <li key={img.op_index}>
+                            <span style={{ fontSize: 12 }}>{img.name} ({img.width}×{img.height})</span>
+                            <button className="text-link" style={{ fontSize: 12, color: 'var(--rust)' }} onClick={() => void applyNativeImageDelete(img.op_index)}>Remove</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </details>
             </aside>
           </div>
         </>

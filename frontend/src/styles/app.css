@@ -32,6 +32,7 @@
 }
 
 :root {
+  color-scheme: light;
   /* Multilingual UI Typography: Latin first, high-quality Khmer fallbacks */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans Khmer', 'Kantumruy Pro', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, Menlo, monospace;
@@ -117,6 +118,7 @@
 }
 
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --brand-primary: #10B981;
   --brand-dark: #059669;
   --brand-light: rgba(16, 185, 129, 0.15);
@@ -486,20 +488,50 @@ textarea {
   background: var(--bg-app);
 }
 
-/* Approved Sidebar Styling */
-.sidebar {
-  background: var(--bg-sidebar);
-  color: var(--text-primary);
-  display: flex;
-  flex-direction: column;
-  padding: 18px 14px;
+/* Approved Sidebar Styling - Strictly Guarded */
+.sidebar,
+.app-shell > .sidebar,
+.docera-sidebar {
+  background-color: var(--bg-sidebar) !important;
+  background: var(--bg-sidebar) !important;
+  color: var(--text-primary) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 18px 14px !important;
   gap: 16px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  border-right: 1px solid var(--border-default);
-  box-sizing: border-box;
-  overflow-y: auto;
+  position: sticky !important;
+  top: 0 !important;
+  height: 100vh !important;
+  width: var(--rail-width) !important;
+  min-width: var(--rail-width) !important;
+  max-width: var(--rail-width) !important;
+  border: none !important;
+  border-right: 1px solid var(--border-default) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  box-sizing: border-box !important;
+  overflow-y: auto !important;
+  backdrop-filter: none !important;
+}
+
+/* In light mode (default or explicit data-theme='light'), always lock sidebar to approved #FAFAFA */
+:root:not([data-theme='dark']) .sidebar,
+:root:not([data-theme='dark']) .app-shell > .sidebar,
+:root:not([data-theme='dark']) .docera-sidebar {
+  background-color: #FAFAFA !important;
+  background: #FAFAFA !important;
+  color: #111827 !important;
+  border-right-color: #E5E7EB !important;
+}
+
+/* In dark mode, lock sidebar to approved #0E1F1A */
+:root[data-theme='dark'] .sidebar,
+:root[data-theme='dark'] .app-shell > .sidebar,
+:root[data-theme='dark'] .docera-sidebar {
+  background-color: #0E1F1A !important;
+  background: #0E1F1A !important;
+  color: #F9FAFB !important;
+  border-right-color: #234E42 !important;
 }
 
 .sidebar-brand-wrap {
@@ -1026,10 +1058,10 @@ textarea {
 }
 
 .page-heading h1 {
-  margin: 0 0 var(--space-3);
-  font-size: clamp(32px, 4.5vw, 48px);
-  line-height: 1.1;
-  letter-spacing: -0.035em;
+  margin: 0 0 var(--space-2);
+  font-size: clamp(26px, 3vw, 32px);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
   font-weight: 800;
   color: var(--ink);
 }
@@ -1037,9 +1069,9 @@ textarea {
 .page-heading p {
   margin: 0;
   color: var(--ink-secondary);
-  font-size: 17px;
-  line-height: 1.6;
-  max-width: 720px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  max-width: 640px;
 }
 
 .hero-feature-pills {
@@ -2247,18 +2279,21 @@ textarea {
     max-width: 100vw;
   }
 
-  .sidebar {
-    position: static;
-    height: auto;
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
-    flex-wrap: wrap;
-    gap: var(--space-3);
+  .sidebar,
+  .app-shell > .sidebar,
+  .docera-sidebar {
+    position: static !important;
+    height: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: var(--space-3) var(--space-4) !important;
+    flex-wrap: wrap !important;
+    gap: var(--space-3) !important;
   }
 
   .sidebar nav {

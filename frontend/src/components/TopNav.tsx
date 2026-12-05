@@ -35,7 +35,7 @@ export function TopNav() {
         <Link to="/#recent" className="top-nav-tab">
           Recent
         </Link>
-        <NavLink to="/settings" className={({ isActive }) => `top-nav-tab ${isActive ? 'active' : ''}`}>
+        <NavLink to="/templates" className={({ isActive }) => `top-nav-tab ${isActive ? 'active' : ''}`}>
           Templates
         </NavLink>
       </div>

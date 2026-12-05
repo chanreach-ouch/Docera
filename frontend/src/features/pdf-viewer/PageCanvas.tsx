@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TextLayer, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import type { PageInfo } from '../../types/files';
 import { pageDimensions } from './pdf';
-import 'pdfjs-dist/web/pdf_viewer.css';
+import './pdf-text-layer.css';
 
 function markMatches(container: HTMLDivElement, search: string) {
   for (const span of container.querySelectorAll('span')) {

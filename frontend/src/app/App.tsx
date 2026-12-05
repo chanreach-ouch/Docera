@@ -24,28 +24,80 @@ const OcrWorkspace = lazy(() => import('../features/ocr/OcrWorkspace').then(m =>
 const FormsSignWorkspace = lazy(() => import('../features/forms-sign/FormsSignWorkspace').then(m => ({ default: m.FormsSignWorkspace })));
 const SecurityWorkspace = lazy(() => import('../features/security/SecurityWorkspace').then(m => ({ default: m.SecurityWorkspace })));
 const BatchWorkspace = lazy(() => import('../features/batch/BatchWorkspace').then(m => ({ default: m.BatchWorkspace })));
+const TemplatesView = lazy(() => import('../features/templates/TemplatesView').then(m => ({ default: m.TemplatesView })));
+const NotFoundView = lazy(() => import('../features/not-found/NotFoundView').then(m => ({ default: m.NotFoundView })));
 
 function Settings({ session }: { session: SessionInfo }) {
-  return <main id="main-content" className="settings-page">
-    <Link className="text-link" to="/">← Workspace</Link>
-    <h1>Workspace settings</h1>
-    <p>This local workspace uses limits configured by the person running Docera.</p>
-    <dl className="settings-list">
-      <div><dt>File retention</dt><dd>{session.retention_seconds / 3600} hours from upload</dd></div>
-      <div><dt>Maximum PDF size</dt><dd>{fileSize(session.max_upload_bytes)}</dd></div>
-      <div><dt>Maximum page count</dt><dd>{session.max_pages}</dd></div>
-      <div><dt>Session storage</dt><dd>{fileSize(session.session_quota_bytes)} · up to {session.max_session_files} files</dd></div>
-      <div><dt>Access</dt><dd>This browser session only</dd></div>
-    </dl>
-    <h2>Your originals stay intact.</h2>
-    <p>Previewing, searching, and rotating in the viewer do not alter uploaded originals. Local browser tools (merge, split, organize, edit overlays, customize) export new files directly in your browser without uploading private changes unless you save them. Server tools note explicitly when documents are processed in this session.</p>
-  </main>;
+  return (
+    <main id="main-content" className="approved-tool-page">
+      <nav className="approved-breadcrumb" aria-label="Breadcrumb">
+        <Link to="/" className="breadcrumb-brand">
+          <span className="breadcrumb-dot" />
+          Docera
+        </Link>
+        <span className="breadcrumb-separator" aria-hidden="true">&gt;</span>
+        <span className="breadcrumb-current">Settings & Storage</span>
+      </nav>
+
+      <header className="approved-tool-header">
+        <div className="tool-header-icon-wrap" style={{ background: '#F3F4F6', color: '#374151' }}>
+          <Settings2 size={24} aria-hidden="true" />
+        </div>
+        <div className="tool-header-text">
+          <h1 className="approved-tool-title">Workspace Settings & Limits</h1>
+          <p className="approved-tool-subtitle">
+            Configure local session storage, verify document retention rules, and view private sandbox parameters.
+          </p>
+        </div>
+      </header>
+
+      <section
+        className="tool-panel"
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-default)',
+          borderRadius: 12,
+          padding: '24px 28px',
+          boxShadow: 'var(--paper-shadow)',
+          marginBottom: 20,
+        }}
+      >
+        <h3 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 700 }}>Active Session Allocation</h3>
+        <dl className="settings-list" style={{ margin: 0 }}>
+          <div><dt>File retention policy</dt><dd>{session.retention_seconds / 3600} hours from upload (ephemeral)</dd></div>
+          <div><dt>Maximum document size</dt><dd>{fileSize(session.max_upload_bytes)} per document</dd></div>
+          <div><dt>Maximum page count</dt><dd>{session.max_pages} pages per document</dd></div>
+          <div><dt>Total workspace quota</dt><dd>{fileSize(session.session_quota_bytes)} · up to {session.max_session_files} concurrent files</dd></div>
+          <div><dt>Session boundary</dt><dd>Isolated to this browser session</dd></div>
+        </dl>
+      </section>
+
+      <section
+        className="tool-panel"
+        style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border-default)',
+          borderRadius: 12,
+          padding: '24px 28px',
+          boxShadow: 'var(--paper-shadow)',
+        }}
+      >
+        <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 700 }}>Document Privacy & Architecture Guarantee</h3>
+        <p style={{ margin: '0 0 12px', fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+          Previewing, searching, and rotating in the viewer do not alter uploaded originals. Local browser tools (merge, split, organize, edit overlays, customize) export new files directly in your browser without uploading private changes unless you explicitly save them to your session workspace.
+        </p>
+        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+          Server-side conversions and cryptographic operations run in an isolated memory buffer and are automatically cleared according to the session retention policy above.
+        </p>
+      </section>
+    </main>
+  );
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
-      <aside className="sidebar" aria-label="Sidebar navigation">
+      <aside className="sidebar docera-sidebar" aria-label="Sidebar navigation">
         <div className="sidebar-brand-wrap">
           <Brand />
         </div>
@@ -177,7 +229,8 @@ export function App() {
     <Route path="/tools/forms-sign" element={<ToolRoute><FormsSignWorkspace /></ToolRoute>} />
     <Route path="/tools/security" element={<ToolRoute><SecurityWorkspace /></ToolRoute>} />
     <Route path="/tools/batch" element={<ToolRoute><BatchWorkspace /></ToolRoute>} />
+    <Route path="/templates" element={<ToolRoute><TemplatesView /></ToolRoute>} />
     <Route path="/settings" element={<Shell><Settings session={session.data} /></Shell>} />
-    <Route path="*" element={<div className="boot-state"><h1>Page not found</h1><Link to="/">Back to your workspace</Link></div>} />
+    <Route path="*" element={<Suspense fallback={<div className="boot-state" role="status">Loading…</div>}><NotFoundView /></Suspense>} />
   </Routes></>;
 }
