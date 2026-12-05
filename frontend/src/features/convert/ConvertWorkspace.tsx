@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { SourcePdfPicker, type SelectedPdfSource } from '../../components/SourcePdfPicker';
 import { fileSize } from '../../services/format';
 import { toolsApi, type ToolBinaryResult } from '../../services/toolsApi';
@@ -491,6 +492,7 @@ export function ConvertWorkspace() {
                 <Download size={15} /> Download Converted File
               </button>
             </div>
+            <ContinueToToolBar blob={output.blob} filename={output.filename} />
           </div>
         )}
       </section>

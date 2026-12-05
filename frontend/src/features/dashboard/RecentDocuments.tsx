@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Check, Download, FileText, Pencil, PenLine, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { api, fileUrl } from '../../services/api';
 import { expiryLabel, fileSize } from '../../services/format';
 import { ErrorNotice } from '../../components/ErrorNotice';
@@ -9,6 +10,7 @@ import { ErrorNotice } from '../../components/ErrorNotice';
 type SortKey = 'recent' | 'name' | 'size';
 
 export function RecentDocuments() {
+  const { t } = useI18n();
   const files = useQuery({ queryKey: ['files'], queryFn: api.files });
   const client = useQueryClient();
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -49,21 +51,21 @@ export function RecentDocuments() {
 
   return <section id="recent" className="recent-section" aria-labelledby="recent-heading">
     <div className="section-heading">
-      <h2 id="recent-heading">Recent documents</h2>
+      <h2 id="recent-heading">{t('home.recentTitle')}</h2>
       <button className="button quiet small" onClick={() => void files.refetch()} disabled={files.isFetching}>
         <RefreshCw size={14} className={files.isFetching ? 'spin' : ''} aria-hidden="true" />
-        Refresh
+        {t('home.refresh')}
       </button>
     </div>
-    <p className="section-description">Your uploads in this browser session.</p>
+    <p className="section-description">{t('home.recentDesc')}</p>
     {files.isPending && <p className="empty-state" role="status">Loading your documents…</p>}
     {files.error && <ErrorNotice error={files.error} onRetry={() => void files.refetch()} />}
     {remove.error && <ErrorNotice error={remove.error} />}
     {rename.error && <ErrorNotice error={rename.error} />}
     {files.data?.files.length === 0 && (
       <div className="empty-documents">
-        <FileText size={26} strokeWidth={1.4} aria-hidden="true" />
-        <div><h3>Your workspace is ready.</h3><p>Open your first PDF and it will appear here.</p></div>
+        <FileText size={24} strokeWidth={1.5} aria-hidden="true" />
+        <div><h3>{t('home.recentEmptyTitle')}</h3><p>{t('home.recentEmptyDesc')}</p></div>
       </div>
     )}
     {!!files.data?.files.length && (

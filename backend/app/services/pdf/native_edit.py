@@ -1,3 +1,4 @@
+import base64
 import io
 import os
 from pathlib import Path
@@ -229,6 +230,13 @@ def extract_text_spans(pdf_bytes: bytes, page_number: int) -> dict:
     page = doc[page_number - 1]
     rect = page.rect
     d = page.get_text("dict")
+    uri_links: list[tuple[pymupdf.Rect, str]] = []
+    try:
+        for lnk in page.get_links():
+            if lnk.get("kind") == pymupdf.LINK_URI and lnk.get("uri") and lnk.get("from"):
+                uri_links.append((pymupdf.Rect(lnk["from"]), str(lnk["uri"])))
+    except Exception:
+        pass
     spans: list[dict] = []
 
     for b_idx, block in enumerate(d.get("blocks", [])):
@@ -249,9 +257,18 @@ def extract_text_spans(pdf_bytes: bytes, page_number: int) -> dict:
                 if is_khmer_span and std_font.startswith("helv"):
                     std_font = "KhmerOSBattambang"
 
-                spans.append({
+                sbbox = [round(float(c), 2) for c in span["bbox"]]
+                cx = (sbbox[0] + sbbox[2]) * 0.5
+                cy = (sbbox[1] + sbbox[3]) * 0.5
+                matched_link = ""
+                for lrect, luri in uri_links:
+                    if lrect.contains(pymupdf.Point(cx, cy)):
+                        matched_link = luri
+                        break
+
+                span_payload = {
                     "id": f"p{page_number}-b{b_idx}-l{l_idx}-s{s_idx}",
-                    "bbox": [round(float(c), 2) for c in span["bbox"]],
+                    "bbox": sbbox,
                     "origin": [round(float(c), 2) for c in span["origin"]],
                     "text": text,
                     "font": font_name,
@@ -263,7 +280,30 @@ def extract_text_spans(pdf_bytes: bytes, page_number: int) -> dict:
                     "descender": round(float(span.get("descender", -0.2)), 3),
                     "is_subset": "+" in font_name,
                     "page": page_number,
-                })
+                }
+                if matched_link:
+                    span_payload["link_url"] = matched_link
+                spans.append(span_payload)
+
+    images: list[dict] = []
+    seen_img_keys: set[tuple] = set()
+    for idx, img in enumerate(page.get_image_info(xrefs=True)):
+        xref = int(img.get("xref", 0))
+        ibbox = img.get("bbox")
+        if xref and ibbox and len(ibbox) == 4:
+            rounded = [round(float(c), 2) for c in ibbox]
+            key = (xref, rounded[0], rounded[1], rounded[2], rounded[3])
+            if key in seen_img_keys:
+                continue
+            seen_img_keys.add(key)
+            images.append({
+                "id": f"p{page_number}-img-{idx}-{xref}",
+                "xref": xref,
+                "bbox": rounded,
+                "width": int(img.get("width", 0)),
+                "height": int(img.get("height", 0)),
+                "page": page_number,
+            })
 
     return {
         "page": page_number,
@@ -271,6 +311,7 @@ def extract_text_spans(pdf_bytes: bytes, page_number: int) -> dict:
         "height": round(rect.height, 2),
         "spans": spans,
         "total_spans": len(spans),
+        "images": images,
     }
 
 
@@ -300,19 +341,51 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
             continue
         page = doc[page_num - 1]
 
-        # Step 1: Add redaction annotations to genuinely purge old text from content stream
+        # Step 1: Handle image edits (extract bytes first before deletion) and redact old text bboxes
+        image_ops: list[tuple[dict, bytes | None]] = []
+        text_edits: list[dict] = []
         for e in p_edits:
-            bbox = e.get("bbox")
-            if bbox and len(bbox) == 4:
-                # Add 0.5pt padding to ensure full anti-aliased glyph removal
-                r = pymupdf.Rect(bbox[0] - 0.5, bbox[1] - 0.5, bbox[2] + 0.5, bbox[3] + 0.5)
-                page.add_redact_annot(r, fill=False)
+            if e.get("kind") == "image":
+                xref = int(e.get("xref") or 0)
+                action = str(e.get("action") or "transform")
+                extracted_bytes: bytes | None = None
+                if action == "transform" and xref:
+                    try:
+                        extracted_bytes = doc.extract_image(xref).get("image")
+                    except Exception:
+                        extracted_bytes = None
+                elif action == "replace":
+                    data_url = str(e.get("image_data_url") or "")
+                    m = re.match(r"^data:image/[^;]+;base64,(.+)$", data_url, re.IGNORECASE)
+                    if m:
+                        extracted_bytes = base64.b64decode(m.group(1))
+                image_ops.append((e, extracted_bytes))
+                if xref:
+                    try:
+                        page.delete_image(xref)
+                    except Exception:
+                        pass
+            else:
+                text_edits.append(e)
+                bbox = e.get("bbox")
+                if bbox and len(bbox) == 4:
+                    # Add 0.5pt padding to ensure full anti-aliased glyph removal
+                    r = pymupdf.Rect(bbox[0] - 0.5, bbox[1] - 0.5, bbox[2] + 0.5, bbox[3] + 0.5)
+                    page.add_redact_annot(r, fill=False)
 
-        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE)
+        if text_edits:
+            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE)
 
-        # Step 2: Handle font registration and simple text insertions
-        for idx, e in enumerate(p_edits):
-            origin = e.get("origin")
+        for img_e, img_bytes in image_ops:
+            action = str(img_e.get("action") or "transform")
+            target_bbox = img_e.get("target_bbox") or img_e.get("bbox")
+            if action != "delete" and img_bytes and target_bbox and len(target_bbox) == 4:
+                page.insert_image(pymupdf.Rect(*[float(c) for c in target_bbox]), stream=img_bytes)
+
+        # Step 2: Handle font registration and text insertions
+        noto_dir = Path(__file__).resolve().parent.parent.parent / "fonts" / "noto"
+        for idx, e in enumerate(text_edits):
+            origin = e.get("target_origin") or e.get("origin")
             new_text = str(e.get("new_text", ""))
             if not origin or len(origin) != 2:
                 continue
@@ -334,16 +407,206 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
                 e["_font_alias"] = alias
                 e["_font_path"] = font_path
             else:
-                # Standard Latin text insertion
+                # Standard Latin text insertion (prefer bundled NotoSans for modern geometric/humanist sans fonts)
                 std_font = font_to_standard(font_name, flags)
-                lines = new_text.split("\n")
-                line_height = font_size * 1.25
-                for l_i, l_t in enumerate(lines):
-                    l_origin = (origin[0], origin[1] + l_i * line_height)
+                fn_low = font_name.lower()
+                is_modern_sans = any(
+                    k in fn_low
+                    for k in (
+                        "inter", "poppins", "montserrat", "century", "futura", "calibri", "segoe",
+                        "lato", "opensans", "roboto", "noto", "dmsans", "dm sans", "canva",
+                        "arimo", "arial", "jakarta", "aileron", "glacial", "nunito", "work",
+                        "source", "grotesk",
+                    )
+                ) or any(ord(c) > 127 for c in new_text)
+                noto_font_file: Path | None = None
+                if is_modern_sans and std_font.startswith("helv"):
+                    if "boldoblique" in std_font:
+                        noto_font_file = noto_dir / "NotoSans-BoldItalic.ttf"
+                    elif "bold" in std_font:
+                        noto_font_file = noto_dir / "NotoSans-Bold.ttf"
+                    elif "oblique" in std_font:
+                        noto_font_file = noto_dir / "NotoSans-Italic.ttf"
+                    else:
+                        noto_font_file = noto_dir / "NotoSans-Regular.ttf"
+                    if not noto_font_file.exists():
+                        noto_font_file = None
+
+                pymupdf_font_map = {
+                    "helv": "helv",
+                    "helv-bold": "hebo",
+                    "helv-oblique": "heit",
+                    "helv-boldoblique": "hebi",
+                    "times-roman": "tiro",
+                    "times-bold": "tibo",
+                    "times-italic": "tiit",
+                    "times-bolditalic": "tibi",
+                    "courier": "cour",
+                    "courier-bold": "cobo",
+                    "courier-oblique": "coit",
+                    "courier-boldoblique": "cobi",
+                }
+                mupdf_font = pymupdf_font_map.get(std_font, "helv")
+                if noto_font_file is not None:
+                    alias_latin = f"DoceraSans_{page_num}_{idx}"
                     try:
-                        page.insert_text(l_origin, l_t, fontsize=font_size, fontname=std_font, color=rgb_color)
+                        page.insert_font(fontfile=str(noto_font_file), fontname=alias_latin)
+                        mupdf_font = alias_latin
                     except Exception:
-                        page.insert_text(l_origin, l_t, fontsize=font_size, fontname="helv", color=rgb_color)
+                        pass
+                lines = new_text.split("\n")
+                line_height_ratio = float(e.get("line_height") or 1.25)
+                line_height = font_size * max(1.0, min(2.6, line_height_ratio))
+                align = str(e.get("align") or "left").lower()
+                bbox_list = e.get("bbox") or [origin[0], origin[1] - font_size, origin[0] + 200, origin[1]]
+                box_left = float(origin[0]) if e.get("target_origin") else (float(bbox_list[0]) if len(bbox_list) == 4 else float(origin[0]))
+                box_width = float(e.get("box_width") or (float(bbox_list[2]) - float(bbox_list[0]) if len(bbox_list) == 4 else 0))
+                underline = bool(e.get("underline", False))
+                strikethrough = bool(e.get("strikethrough", False))
+                link_url = str(e.get("link_url") or "").strip()
+                runs_data = e.get("runs")
+
+                if isinstance(runs_data, list) and len(runs_data) > 0:
+                    # Render mixed-style runs line-by-line while preserving each segment's color, weight & underline
+                    run_lines: list[list[dict]] = [[]]
+                    for raw_run in runs_data:
+                        r_txt = str(raw_run.get("text") or "")
+                        if not r_txt:
+                            continue
+                        parts = r_txt.split("\n")
+                        for p_i, p_str in enumerate(parts):
+                            if p_i > 0:
+                                run_lines.append([])
+                            if p_str:
+                                run_lines[-1].append({
+                                    "text": p_str,
+                                    "color": str(raw_run.get("color") or color_hex),
+                                    "bold": bool(raw_run.get("bold", bool(flags & 16))),
+                                    "italic": bool(raw_run.get("italic", bool(flags & 2))),
+                                    "underline": bool(raw_run.get("underline", underline)),
+                                    "link_url": str(raw_run.get("link_url") or link_url or "").strip(),
+                                })
+
+                    run_font_cache: dict[tuple[bool, bool], str] = {}
+
+                    def resolve_run_font(r_bold: bool, r_italic: bool) -> str:
+                        key = (r_bold, r_italic)
+                        if key in run_font_cache:
+                            return run_font_cache[key]
+                        r_flags = (16 if r_bold else 0) | (2 if r_italic else 0)
+                        r_std = font_to_standard(font_name, r_flags)
+                        resolved = pymupdf_font_map.get(r_std, mupdf_font)
+                        if is_modern_sans and r_std.startswith("helv"):
+                            if r_bold and r_italic:
+                                nfile = noto_dir / "NotoSans-BoldItalic.ttf"
+                            elif r_bold:
+                                nfile = noto_dir / "NotoSans-Bold.ttf"
+                            elif r_italic:
+                                nfile = noto_dir / "NotoSans-Italic.ttf"
+                            else:
+                                nfile = noto_dir / "NotoSans-Regular.ttf"
+                            if nfile.exists():
+                                r_alias = f"DoceraSansRun_{page_num}_{idx}_{int(r_bold)}_{int(r_italic)}"
+                                try:
+                                    page.insert_font(fontfile=str(nfile), fontname=r_alias)
+                                    resolved = r_alias
+                                except Exception:
+                                    pass
+                        run_font_cache[key] = resolved
+                        return resolved
+
+                    for l_i, line_runs in enumerate(run_lines):
+                        seg_widths: list[tuple[dict, str, float]] = []
+                        total_line_w = 0.0
+                        for seg in line_runs:
+                            seg_font = resolve_run_font(seg["bold"], seg["italic"])
+                            try:
+                                seg_w = pymupdf.get_text_length(seg["text"], fontname=seg_font, fontsize=font_size)
+                            except Exception:
+                                seg_w = len(seg["text"]) * font_size * 0.5
+                            seg_widths.append((seg, seg_font, seg_w))
+                            total_line_w += seg_w
+
+                        draw_x = float(origin[0])
+                        if box_width > 0:
+                            if align == "center":
+                                draw_x = box_left + max(0.0, (box_width - total_line_w) / 2.0)
+                            elif align == "right":
+                                draw_x = box_left + max(0.0, box_width - total_line_w)
+                            elif align in ("left", "justify"):
+                                draw_x = box_left
+
+                        cursor_x = draw_x
+                        ly = origin[1] + l_i * line_height
+                        for seg, seg_font, seg_w in seg_widths:
+                            seg_rgb = hex_to_rgb(seg["color"])
+                            try:
+                                page.insert_text((cursor_x, ly), seg["text"], fontsize=font_size, fontname=seg_font, color=seg_rgb)
+                            except Exception:
+                                page.insert_text((cursor_x, ly), seg["text"], fontsize=font_size, fontname="helv", color=seg_rgb)
+                            if (seg["underline"] or strikethrough or seg["link_url"]) and seg["text"].strip():
+                                lw = max(0.7, font_size * 0.07)
+                                if seg["underline"]:
+                                    uy = ly + font_size * 0.14
+                                    page.draw_line((cursor_x, uy), (cursor_x + seg_w, uy), color=seg_rgb, width=lw)
+                                if strikethrough:
+                                    sy = ly - font_size * 0.28
+                                    page.draw_line((cursor_x, sy), (cursor_x + seg_w, sy), color=seg_rgb, width=lw)
+                                if seg["link_url"]:
+                                    lrect = pymupdf.Rect(cursor_x, ly - font_size * 0.85, cursor_x + seg_w, ly + font_size * 0.2)
+                                    page.insert_link({"kind": pymupdf.LINK_URI, "from": lrect, "uri": seg["link_url"]})
+                            cursor_x += seg_w
+                    continue
+
+                for l_i, l_t in enumerate(lines):
+                    is_last = l_i == len(lines) - 1
+                    try:
+                        text_w = pymupdf.get_text_length(l_t, fontname=mupdf_font, fontsize=font_size) if l_t else 0.0
+                    except Exception:
+                        text_w = len(l_t) * font_size * 0.5
+                    draw_x = float(origin[0])
+                    if box_width > 0:
+                        if align == "center":
+                            draw_x = box_left + max(0.0, (box_width - text_w) / 2.0)
+                        elif align == "right":
+                            draw_x = box_left + max(0.0, box_width - text_w)
+                        elif align in ("left", "justify"):
+                            draw_x = box_left
+                    l_origin = (draw_x, origin[1] + l_i * line_height)
+                    rendered_w = text_w
+                    words = [w for w in l_t.split(" ") if w]
+                    if align == "justify" and not is_last and len(words) > 1 and box_width > text_w:
+                        try:
+                            words_w = sum(pymupdf.get_text_length(w, fontname=mupdf_font, fontsize=font_size) for w in words)
+                        except Exception:
+                            words_w = sum(len(w) * font_size * 0.5 for w in words)
+                        space_gap = (box_width - words_w) / (len(words) - 1)
+                        wx = box_left
+                        for w in words:
+                            try:
+                                page.insert_text((wx, l_origin[1]), w, fontsize=font_size, fontname=mupdf_font, color=rgb_color)
+                                w_len = pymupdf.get_text_length(w, fontname=mupdf_font, fontsize=font_size)
+                            except Exception:
+                                page.insert_text((wx, l_origin[1]), w, fontsize=font_size, fontname="helv", color=rgb_color)
+                                w_len = len(w) * font_size * 0.5
+                            wx += w_len + space_gap
+                        rendered_w = box_width
+                    else:
+                        try:
+                            page.insert_text(l_origin, l_t, fontsize=font_size, fontname=mupdf_font, color=rgb_color)
+                        except Exception:
+                            page.insert_text(l_origin, l_t, fontsize=font_size, fontname="helv", color=rgb_color)
+                    if (underline or strikethrough or link_url) and l_t.strip():
+                        lw = max(0.7, font_size * 0.07)
+                        if underline:
+                            uy = l_origin[1] + font_size * 0.14
+                            page.draw_line((draw_x, uy), (draw_x + rendered_w, uy), color=rgb_color, width=lw)
+                        if strikethrough:
+                            sy = l_origin[1] - font_size * 0.28
+                            page.draw_line((draw_x, sy), (draw_x + rendered_w, sy), color=rgb_color, width=lw)
+                        if link_url:
+                            lrect = pymupdf.Rect(draw_x, l_origin[1] - font_size * 0.85, draw_x + rendered_w, l_origin[1] + font_size * 0.2)
+                            page.insert_link({"kind": pymupdf.LINK_URI, "from": lrect, "uri": link_url})
 
     intermediate_pdf = doc.tobytes(garbage=3, deflate=True)
 
@@ -360,8 +623,10 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
 
             stream_parts = []
             for e in p_edits:
+                if e.get("kind") == "image":
+                    continue
                 new_text = str(e.get("new_text", ""))
-                origin = e.get("origin")
+                origin = e.get("target_origin") or e.get("origin")
                 if not origin or len(origin) != 2 or "_font_path" not in e:
                     continue
 
@@ -392,19 +657,47 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
                     font_obj = pg["/Resources"]["/Font"][font_key]
                     font_obj["/ToUnicode"] = pdf.make_stream(cmap_str.encode("latin1"))
 
-                line_height = font_size * 1.35
+                line_height_ratio = float(e.get("line_height") or 1.35)
+                line_height = font_size * max(1.0, min(2.6, line_height_ratio))
+                align = str(e.get("align") or "left").lower()
+                bbox_list = e.get("bbox") or [origin[0], origin[1] - font_size, origin[0] + 200, origin[1]]
+                box_left = float(origin[0]) if e.get("target_origin") else (float(bbox_list[0]) if len(bbox_list) == 4 else float(origin[0]))
+                box_width = float(e.get("box_width") or (float(bbox_list[2]) - float(bbox_list[0]) if len(bbox_list) == 4 else 0))
+                underline = bool(e.get("underline", False))
+                strikethrough = bool(e.get("strikethrough", False))
+                is_bold_khmer = bool(int(e.get("flags", 0)) & 16)
                 for l_idx, ll in enumerate(line_layouts):
                     cur_x = float(origin[0])
+                    if box_width > 0:
+                        if align == "center":
+                            cur_x = box_left + max(0.0, (box_width - ll.total_width) / 2.0)
+                        elif align == "right":
+                            cur_x = box_left + max(0.0, box_width - ll.total_width)
+                        elif align in ("left", "justify"):
+                            cur_x = box_left
+                    start_x = cur_x
                     cur_y = (page_height - float(origin[1])) - (l_idx * line_height)
+                    start_y = cur_y
 
                     stream_parts.append(f"q\n{r:.3f} {g:.3f} {b:.3f} rg\nBT\n/{alias} {font_size:.2f} Tf\n")
+                    if is_bold_khmer:
+                        # Subtle stroke thickening (PDF Tr=2) for Khmer bold when single weight face is loaded
+                        stream_parts.append(f"{r:.3f} {g:.3f} {b:.3f} RG {max(0.25, font_size * 0.025):.2f} w 2 Tr\n")
                     for g_info in ll.glyphs:
                         gx = cur_x + g_info.x_offset
                         gy = cur_y + g_info.y_offset
                         stream_parts.append(f"1 0 0 1 {gx:.2f} {gy:.2f} Tm <{g_info.gid:04X}> Tj\n")
                         cur_x += g_info.x_advance
                         cur_y += g_info.y_advance
-                    stream_parts.append("ET\nQ\n")
+                    stream_parts.append("ET\n")
+                    lw = max(0.7, font_size * 0.07)
+                    if underline and cur_x > start_x:
+                        uy = start_y - font_size * 0.14
+                        stream_parts.append(f"{r:.3f} {g:.3f} {b:.3f} RG {lw:.2f} w {start_x:.2f} {uy:.2f} m {cur_x:.2f} {uy:.2f} l S\n")
+                    if strikethrough and cur_x > start_x:
+                        sy = start_y + font_size * 0.28
+                        stream_parts.append(f"{r:.3f} {g:.3f} {b:.3f} RG {lw:.2f} w {start_x:.2f} {sy:.2f} m {cur_x:.2f} {sy:.2f} l S\n")
+                    stream_parts.append("Q\n")
 
             if stream_parts:
                 new_stream_bytes = "".join(stream_parts).encode("latin1")

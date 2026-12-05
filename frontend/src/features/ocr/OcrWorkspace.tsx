@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { SourcePdfPicker, type SelectedPdfSource } from '../../components/SourcePdfPicker';
 import { fileSize } from '../../services/format';
 import { toolsApi, type ToolBinaryResult } from '../../services/toolsApi';
@@ -289,7 +290,7 @@ export function OcrWorkspace() {
                 {output.report.language}
               </span>
               {output.report.average_confidence != null && (
-                <span style={{ fontWeight: 600, color: 'var(--brand-dark)' }}>
+                <span style={{ fontWeight: 600, color: 'var(--brand-primary)' }}>
                   Avg confidence: {output.report.average_confidence}%
                 </span>
               )}
@@ -312,7 +313,8 @@ export function OcrWorkspace() {
                 padding: '8px 10px',
                 borderRadius: 6,
                 border: '1px solid var(--border-default)',
-                background: '#FFFFFF',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
                 marginBottom: 14,
               }}
             />
@@ -326,7 +328,7 @@ export function OcrWorkspace() {
               }}
             >
               <div>
-                <strong style={{ color: 'var(--brand-dark)' }}>{output.filename}</strong>
+                <strong style={{ color: 'var(--text-primary)' }}>{output.filename}</strong>
                 <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
                   {fileSize(output.blob.size)}
                 </span>
@@ -339,6 +341,7 @@ export function OcrWorkspace() {
                 <Download size={15} /> Download Searchable PDF
               </button>
             </div>
+            <ContinueToToolBar blob={output.blob} filename={output.filename} excludeTool="ocr" />
           </div>
         )}
       </section>

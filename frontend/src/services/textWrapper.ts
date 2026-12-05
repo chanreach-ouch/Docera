@@ -12,6 +12,8 @@ export interface WrapTextOptions {
   maxWidthPt: number;
   fontSizePt: number;
   fontFamily: string;
+  bold?: boolean;
+  italic?: boolean;
 }
 
 /**
@@ -21,7 +23,7 @@ export function wrapTextToWidth(
   text: string,
   options: WrapTextOptions,
 ): string {
-  const { maxWidthPt, fontSizePt, fontFamily } = options;
+  const { maxWidthPt, fontSizePt, fontFamily, bold = false, italic = false } = options;
   if (!text || !maxWidthPt || maxWidthPt <= 0) return text;
 
   const paragraphs = text.split('\n');
@@ -30,7 +32,10 @@ export function wrapTextToWidth(
   const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const ctx = canvas?.getContext('2d');
   if (ctx) {
-    ctx.font = `${fontSizePt}px '${fontFamily}', sans-serif`;
+    const fontCss = fontFamily.includes(',') || fontFamily.includes("'")
+      ? fontFamily
+      : `'${fontFamily}', sans-serif`;
+    ctx.font = `${bold ? '700 ' : ''}${italic ? 'italic ' : ''}${fontSizePt}px ${fontCss}`;
   }
 
   function measure(str: string): number {

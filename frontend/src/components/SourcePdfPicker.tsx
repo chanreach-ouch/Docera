@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Upload } from 'lucide-react';
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useI18n } from '../i18n/I18nContext';
 import { api } from '../services/api';
 import { fileSize } from '../services/format';
 
@@ -11,15 +13,28 @@ export type SelectedPdfSource =
 export function SourcePdfPicker({
   value,
   onChange,
-  label = 'Choose PDF',
+  label,
 }: {
   value: SelectedPdfSource | null;
   onChange: (src: SelectedPdfSource) => void;
   label?: string;
 }) {
+  const { t } = useI18n();
+  const [searchParams] = useSearchParams();
+  const requestedFileId = searchParams.get('file_id');
   const inputRef = useRef<HTMLInputElement>(null);
+  const autoSelectedRef = useRef<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const filesQuery = useQuery({ queryKey: ['files'], queryFn: api.files });
+
+  useEffect(() => {
+    if (!requestedFileId || value || autoSelectedRef.current === requestedFileId) return;
+    const match = filesQuery.data?.files.find(f => f.id === requestedFileId);
+    if (match) {
+      autoSelectedRef.current = requestedFileId;
+      onChange({ kind: 'session', fileId: match.id, name: match.filename, size: match.size_bytes });
+    }
+  }, [requestedFileId, filesQuery.data?.files, value, onChange]);
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
@@ -42,9 +57,9 @@ export function SourcePdfPicker({
     >
       <div className="tool-panel-actions">
         <button type="button" className="button primary" onClick={() => inputRef.current?.click()}>
-          <Upload size={16} aria-hidden="true" /> {label}
+          <Upload size={16} aria-hidden="true" /> {label ?? t('tool.selectPdf')}
         </button>
-        <span className="source-picker-hint">or drag and drop a PDF file here</span>
+        <span className="source-picker-hint">{t('tool.dropHint')}</span>
         <input
           ref={inputRef}
           type="file"
@@ -64,7 +79,7 @@ export function SourcePdfPicker({
       </div>
       {filesQuery.data?.files.length ? (
         <div className="session-picker">
-          <span>Or pick from workspace:</span>
+          <span>{t('tool.pickWorkspace')}</span>
           {filesQuery.data.files.slice(0, 5).map(doc => (
             <button
               key={doc.id}

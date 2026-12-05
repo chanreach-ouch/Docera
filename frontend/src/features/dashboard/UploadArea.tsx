@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { ArrowUpRight, Check, CloudUpload, LoaderCircle, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { useI18n } from '../../i18n/I18nContext';
 import { uploadPdf } from '../../services/api';
 import { fileSize } from '../../services/format';
 import type { SessionInfo } from '../../types/files';
@@ -15,6 +16,7 @@ interface UploadRow {
 }
 
 export function UploadArea({ session }: { session: SessionInfo }) {
+  const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
   const busy = useRef(false);
@@ -116,20 +118,24 @@ export function UploadArea({ session }: { session: SessionInfo }) {
         onDrop={drop}
       >
         <div className="upload-icon-circle">
-          <CloudUpload size={36} className="upload-cloud-icon" strokeWidth={1.8} aria-hidden="true" />
+          <CloudUpload size={24} className="upload-cloud-icon" strokeWidth={1.8} aria-hidden="true" />
         </div>
-        <div className="upload-title">Drag &amp; drop your PDF here</div>
-        <div className="upload-or-divider">or</div>
-        <button
-          id="browse-files"
-          type="button"
-          className="approved-choose-btn"
-          disabled={running}
-          aria-label="Browse files"
-          onClick={() => input.current?.click()}
-        >
-          {running ? 'Uploading…' : 'Choose Files'}
-        </button>
+        <div className="upload-title">{t('home.dropTitle')}</div>
+        <div className="upload-actions-inline">
+          <button
+            id="browse-files"
+            type="button"
+            className="approved-choose-btn"
+            disabled={running}
+            aria-label="Browse files"
+            onClick={() => input.current?.click()}
+          >
+            {running ? t('home.uploading') : t('home.chooseFiles')}
+          </button>
+          <span className="upload-subtitle">
+            {t('home.supports')} {fileSize(session.max_upload_bytes)}
+          </span>
+        </div>
         <input
           ref={input}
           className="visually-hidden"
@@ -142,9 +148,6 @@ export function UploadArea({ session }: { session: SessionInfo }) {
             event.target.value = '';
           }}
         />
-        <div className="upload-subtitle">
-          Supports PDF • Up to {fileSize(session.max_upload_bytes)} per file
-        </div>
       </div>
 
       {rows.length > 0 && (

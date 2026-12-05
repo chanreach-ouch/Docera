@@ -61,10 +61,25 @@ export async function exportEditedPdf(
   objects: EditorObject[],
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(sourceBytes, { ignoreEncryption: false });
-  const fontMap: Record<FontFamilyOption, PDFFont> = {
-    Helvetica: await doc.embedFont(StandardFonts.Helvetica),
-    TimesRoman: await doc.embedFont(StandardFonts.TimesRoman),
-    Courier: await doc.embedFont(StandardFonts.Courier),
+  const fontVariants: Record<FontFamilyOption, { normal: PDFFont; bold: PDFFont; italic: PDFFont; boldItalic: PDFFont }> = {
+    Helvetica: {
+      normal: await doc.embedFont(StandardFonts.Helvetica),
+      bold: await doc.embedFont(StandardFonts.HelveticaBold),
+      italic: await doc.embedFont(StandardFonts.HelveticaOblique),
+      boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
+    },
+    TimesRoman: {
+      normal: await doc.embedFont(StandardFonts.TimesRoman),
+      bold: await doc.embedFont(StandardFonts.TimesRomanBold),
+      italic: await doc.embedFont(StandardFonts.TimesRomanItalic),
+      boldItalic: await doc.embedFont(StandardFonts.TimesRomanBoldItalic),
+    },
+    Courier: {
+      normal: await doc.embedFont(StandardFonts.Courier),
+      bold: await doc.embedFont(StandardFonts.CourierBold),
+      italic: await doc.embedFont(StandardFonts.CourierOblique),
+      boldItalic: await doc.embedFont(StandardFonts.CourierBoldOblique),
+    },
   };
 
   const pages = doc.getPages();
@@ -81,26 +96,96 @@ export async function exportEditedPdf(
     const opacity = Math.max(0.05, Math.min(1, obj.opacity ?? 1));
 
     if (obj.kind === 'text') {
-      const font = fontMap[obj.fontFamily || 'Helvetica'];
+      const family = fontVariants[obj.fontFamily || 'Helvetica'];
+      const font = obj.bold && obj.italic
+        ? family.boldItalic
+        : obj.bold
+        ? family.bold
+        : obj.italic
+        ? family.italic
+        : family.normal;
       const size = Math.max(6, obj.fontSize || 14);
       const lineGap = size * (obj.lineHeight || 1.25);
+      const spacing = obj.letterSpacing ?? 0;
       const lines = (obj.text || '').split(/\r?\n/);
       let cursorY = ph - obj.y - size;
-      for (const line of lines) {
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        const line = lines[lineIdx];
+        const isLastLine = lineIdx === lines.length - 1;
         let drawX = pdfX;
-        const textWidth = font.widthOfTextAtSize(line, size);
+        const baseWidth = font.widthOfTextAtSize(line, size);
+        const textWidth = baseWidth + (line.length > 1 ? (line.length - 1) * spacing : 0);
         if (obj.align === 'center') drawX = pdfX + Math.max(0, (obj.width - textWidth) / 2);
         else if (obj.align === 'right') drawX = pdfX + Math.max(0, obj.width - textWidth);
-        page.drawText(line, {
-          x: drawX,
-          y: cursorY,
-          size,
-          font,
-          color: strokeRgb,
-          opacity,
-          rotate: obj.rotation ? degrees(-obj.rotation) : undefined,
-        });
+
+        const words = line.trim().split(/\s+/);
+        let renderedWidth = textWidth;
+        if (obj.align === 'justify' && !isLastLine && words.length > 1 && spacing === 0 && obj.width > textWidth) {
+          const wordsWidth = words.reduce((sum, w) => sum + font.widthOfTextAtSize(w, size), 0);
+          const gap = (obj.width - wordsWidth) / (words.length - 1);
+          let wx = pdfX;
+          for (const w of words) {
+            page.drawText(w, { x: wx, y: cursorY, size, font, color: strokeRgb, opacity });
+            wx += font.widthOfTextAtSize(w, size) + gap;
+          }
+          renderedWidth = obj.width;
+        } else if (spacing === 0) {
+          page.drawText(line, {
+            x: drawX,
+            y: cursorY,
+            size,
+            font,
+            color: strokeRgb,
+            opacity,
+            rotate: obj.rotation ? degrees(-obj.rotation) : undefined,
+          });
+        } else {
+          let charX = drawX;
+          for (const ch of line) {
+            page.drawText(ch, {
+              x: charX,
+              y: cursorY,
+              size,
+              font,
+              color: strokeRgb,
+              opacity,
+            });
+            charX += font.widthOfTextAtSize(ch, size) + spacing;
+          }
+        }
+        const lw = Math.max(0.8, size * 0.07);
+        if (obj.underline && line.length > 0) {
+          page.drawLine({
+            start: { x: drawX, y: cursorY - 2 },
+            end: { x: drawX + renderedWidth, y: cursorY - 2 },
+            thickness: lw,
+            color: strokeRgb,
+            opacity,
+          });
+        }
+        if (obj.strikethrough && line.length > 0) {
+          page.drawLine({
+            start: { x: drawX, y: cursorY + size * 0.3 },
+            end: { x: drawX + renderedWidth, y: cursorY + size * 0.3 },
+            thickness: lw,
+            color: strokeRgb,
+            opacity,
+          });
+        }
         cursorY -= lineGap;
+      }
+      if (obj.linkUrl?.trim()) {
+        addPdfAnnotation(doc, page, {
+          Type: PDFName.of('Annot'),
+          Subtype: PDFName.of('Link'),
+          Rect: [pdfX, pdfY, pdfX + obj.width, pdfY + obj.height],
+          Border: [0, 0, 0],
+          A: doc.context.obj({
+            Type: PDFName.of('Action'),
+            S: PDFName.of('URI'),
+            URI: PDFString.of(obj.linkUrl.trim()),
+          }),
+        });
       }
     } else if ((obj.kind === 'image' || obj.kind === 'signature') && obj.imageDataUrl) {
       const { bytes, isPng } = dataUrlToBytes(obj.imageDataUrl);
@@ -244,7 +329,7 @@ export async function exportEditedPdf(
         borderWidth: 2,
         opacity,
       });
-      const font = fontMap.Helvetica;
+      const font = fontVariants.Helvetica.normal;
       const fontSize = Math.max(10, Math.min(24, obj.height * 0.45));
       const tw = font.widthOfTextAtSize(label, fontSize);
       page.drawText(label, {

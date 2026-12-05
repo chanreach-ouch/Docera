@@ -1,14 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight,
-  Circle, Copy, Download, Highlighter, Image as ImageIcon, Minus,
-  MousePointer2, Move, PenTool, Plus, Redo2, Save, Search,
-  Signature, Sparkles, Square, Stamp, StickyNote, Strikethrough, Trash2, Type,
-  Underline, Undo2, Wrench, X,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDown, ArrowUp, ArrowUpRight,
+  Bold, BookMarked, ChevronLeft, ChevronRight, Circle, Clipboard, Columns2,
+  Copy, Download, FileText, Hand, Highlighter, Home, Image as ImageIcon, Italic, Link2,
+  Lock, Maximize2, MessageSquare, Minimize2, Minus, MousePointer2, Move, PanelLeftClose,
+  PanelLeftOpen, PenTool, Plus, Printer, Redo2, Save, ScanText, Scissors,
+  ScrollText, Search, Shield, Signature, SlidersHorizontal, Sparkles, Square, Stamp,
+  StickyNote, Strikethrough, Trash2, Type, Underline, Undo2, Wrench, X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { useI18n } from '../../i18n/I18nContext';
 import { api, fileUrl, uploadPdf } from '../../services/api';
 import { toolsApi } from '../../services/toolsApi';
 import { fileSize } from '../../services/format';
@@ -29,39 +32,56 @@ import { triggerDownload } from '../organize/pdfOrganize';
 import { exportEditedPdf } from './editorExport';
 import {
   alignEditorObjects,
+  buildEditableTextBlocks,
   commitHistory,
   createHistory,
   duplicateEditorObjects,
   redoHistory,
   reorderZIndex,
   undoHistory,
+  type AlignOption,
   type EditorObject,
   type EditorObjectKind,
   type FontFamilyOption,
+  type NativeImageEdit,
+  type NativeImageItem,
   type NativeTextEdit,
+  type NativeTextRun,
   type NativeTextSpan,
   type ObjectAlignAction,
 } from './editorModel';
 import { SignaturePadModal } from './SignaturePadModal';
 import { DirectPageTextEditor } from './DirectPageTextEditor';
 
-type ToolMode = 'select' | 'edit-text' | 'text' | 'rect' | 'circle' | 'line' | 'arrow' | 'ink' | 'highlight' | 'underline' | 'strikeout' | 'note' | 'stamp';
+type ToolMode = 'select' | 'hand' | 'edit-text' | 'text' | 'rect' | 'circle' | 'line' | 'arrow' | 'ink' | 'highlight' | 'underline' | 'strikeout' | 'note' | 'stamp';
 type ResizeHandle = 'nw' | 'ne' | 'se' | 'sw';
+type EditorSidebarTab = 'tools' | 'pages' | 'outline' | 'search' | 'comments';
+type EditorViewMode = 'continuous' | 'single' | 'two-page';
+
+interface OutlineItem {
+  title: string;
+  pageNumber: number | null;
+  items: OutlineItem[];
+}
 
 const PRESET_COLORS = [
-  { label: 'Dark Slate', value: '#1c302e' },
-  { label: 'Pine Green', value: '#23665a' },
-  { label: 'Rust Red', value: '#b43c2d' },
-  { label: 'Warm Amber', value: '#d97706' },
-  { label: 'Sapphire', value: '#2563eb' },
+  { label: 'Charcoal Ink', value: '#24262B' },
+  { label: 'Cobalt Blue', value: '#294FD0' },
+  { label: 'Crimson', value: '#C93D45' },
+  { label: 'Amber', value: '#C07C32' },
+  { label: 'Forest Teal', value: '#26816C' },
   { label: 'Pure White', value: '#ffffff' },
 ];
 
 export default function PdfEditor() {
   const { id = '' } = useParams();
+  const { t } = useI18n();
+  const navigate = useNavigate();
   const fileQuery = useQuery({ queryKey: ['file', id], queryFn: () => api.file(id) });
+  const sessionFilesQuery = useQuery({ queryKey: ['files'], queryFn: api.files });
   const queryClient = useQueryClient();
 
+  const editorRootRef = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [previewPdf, setPreviewPdf] = useState<PDFDocumentProxy | null>(null);
   const [previewBytes, setPreviewBytes] = useState<Uint8Array | null>(null);
@@ -71,14 +91,35 @@ export default function PdfEditor() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState<number | 'width' | 'page'>('width');
+  const [viewMode, setViewMode] = useState<EditorViewMode>('continuous');
   const [viewport, setViewport] = useState({ width: 820, height: 760 });
   const [tool, setTool] = useState<ToolMode>('select');
   const [history, setHistory] = useState(() => createHistory([]));
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [clipboard, setClipboard] = useState<EditorObject[]>([]);
   const [showSigModal, setShowSigModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Desktop-class shell state (Sidebar tabs, resizable width, outline, search, mobile properties sheet, fullscreen)
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 768);
+  const [sidebarTab, setSidebarTab] = useState<EditorSidebarTab>('tools');
+  const [sidebarWidth, setSidebarWidth] = useState(240);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [mobilePropsOpen, setMobilePropsOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [outline, setOutline] = useState<OutlineItem[]>([]);
+  const [docSearch, setDocSearch] = useState('');
+  const [docMatches, setDocMatches] = useState<number[]>([]);
+  const [docSearchMsg, setDocSearchMsg] = useState('');
+
+  // Alignment snap guides & Context menu
+  const [snapGuide, setSnapGuide] = useState<{ x?: number; y?: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; pageIndex: number } | null>(null);
+  const [panState, setPanState] = useState<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+  const replaceImageInputRef = useRef<HTMLInputElement>(null);
+  const docSearchInputRef = useRef<HTMLInputElement>(null);
 
   // Native PDF stream inspection
   const [nativeRuns, setNativeRuns] = useState<{ op_index: number; text: string; font: string | null; font_size: number; editable: boolean; reason: string | null }[]>([]);
@@ -92,15 +133,40 @@ export default function PdfEditor() {
   const [selectedSpan, setSelectedSpan] = useState<NativeTextSpan | null>(null);
   const [hoveredSpanId, setHoveredSpanId] = useState<string | null>(null);
   const [editingSpanId, setEditingSpanId] = useState<string | null>(null);
+  const [editClickPoint, setEditClickPoint] = useState<{ clientX: number; clientY: number } | null>(null);
   const [editingText, setEditingText] = useState('');
   const [editingFont, setEditingFont] = useState('');
   const [editingFontSize, setEditingFontSize] = useState<number>(12);
   const [editingColor, setEditingColor] = useState('#1c302e');
-  const [editingAlign, setEditingAlign] = useState<'left' | 'center' | 'right'>('left');
-  const [editorMode, setEditorMode] = useState<'edit' | 'annotate' | 'organize' | 'forms'>('edit');
+  const [editingBold, setEditingBold] = useState(false);
+  const [editingItalic, setEditingItalic] = useState(false);
+  const [editingUnderline, setEditingUnderline] = useState(false);
+  const [editingStrike, setEditingStrike] = useState(false);
+  const [editingLinkUrl, setEditingLinkUrl] = useState('');
+  const [showSpanLinkInput, setShowSpanLinkInput] = useState(false);
+  const [showObjLinkInput, setShowObjLinkInput] = useState(false);
+  const [editingAlign, setEditingAlign] = useState<AlignOption>('left');
+  const [editingLineHeight, setEditingLineHeight] = useState<number>(1.28);
+  const [editingBoxWidth, setEditingBoxWidth] = useState<number | undefined>(undefined);
+  const [, setEditorMode] = useState<'edit' | 'annotate' | 'organize' | 'forms'>('edit');
   const [nativeEdits, setNativeEdits] = useState<Record<string, NativeTextEdit>>({});
   const [nativeEditsPast, setNativeEditsPast] = useState<Record<string, NativeTextEdit>[]>([]);
   const [nativeEditsFuture, setNativeEditsFuture] = useState<Record<string, NativeTextEdit>[]>([]);
+  const [nativeImagesByPage, setNativeImagesByPage] = useState<Record<number, NativeImageItem[]>>({});
+  const [nativeImageEdits, setNativeImageEdits] = useState<Record<string, NativeImageEdit>>({});
+  const [selectedNativeImg, setSelectedNativeImg] = useState<NativeImageItem | null>(null);
+  const [hoveredNativeImgId, setHoveredNativeImgId] = useState<string | null>(null);
+  const [imgDragState, setImgDragState] = useState<{
+    kind: 'move' | 'resize';
+    img: NativeImageItem;
+    startClientX: number;
+    startClientY: number;
+    origBbox: [number, number, number, number];
+    currentBbox: [number, number, number, number];
+  } | null>(null);
+  const imgDragRef = useRef<typeof imgDragState>(null);
+  imgDragRef.current = imgDragState;
+  const replaceNativeImgInputRef = useRef<HTMLInputElement>(null);
   const replacementInputRef = useRef<HTMLTextAreaElement>(null);
 
   // Drag / Ink state with 4-corner handle support
@@ -117,6 +183,7 @@ export default function PdfEditor() {
   } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef<number>(1);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   const data = fileQuery.data;
@@ -135,9 +202,103 @@ export default function PdfEditor() {
     };
   }, []);
 
-  // Live Authoritative PDF Preview for Native Existing-Text Edits
+  // Drag-move / corner-resize embedded native PDF images smoothly, committing on pointerup
+  const isImgDragging = Boolean(imgDragState);
   useEffect(() => {
-    const editsList = Object.values(nativeEdits);
+    if (!isImgDragging) return;
+    const onMove = (e: PointerEvent) => {
+      const cur = imgDragRef.current;
+      if (!cur) return;
+      const curScale = scaleRef.current || 1;
+      const dx = (e.clientX - cur.startClientX) / curScale;
+      const dy = (e.clientY - cur.startClientY) / curScale;
+      const [x0, y0, x1, y1] = cur.origBbox;
+      let nextBbox: [number, number, number, number];
+      if (cur.kind === 'move') {
+        nextBbox = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+      } else {
+        const origW = Math.max(16, x1 - x0);
+        const origH = Math.max(16, y1 - y0);
+        const nextW = Math.max(16, origW + dx);
+        const nextH = e.shiftKey
+          ? Math.max(16, origH + dy)
+          : Math.max(16, nextW * (origH / origW));
+        nextBbox = [x0, y0, x0 + nextW, y0 + nextH];
+      }
+      setImgDragState(prev => (prev ? { ...prev, currentBbox: nextBbox } : null));
+    };
+    const onUp = () => {
+      const latest = imgDragRef.current;
+      if (latest) {
+        const [ox0, oy0, ox1, oy1] = latest.origBbox;
+        const [nx0, ny0, nx1, ny1] = latest.currentBbox;
+        const changed =
+          Math.abs(nx0 - ox0) > 0.5 ||
+          Math.abs(ny0 - oy0) > 0.5 ||
+          Math.abs(nx1 - ox1) > 0.5 ||
+          Math.abs(ny1 - oy1) > 0.5;
+        if (changed) {
+          setNativeImageEdits(prev => {
+            const existing = prev[latest.img.id];
+            return {
+              ...prev,
+              [latest.img.id]: {
+                kind: 'image',
+                id: latest.img.id,
+                xref: latest.img.xref,
+                page: latest.img.page,
+                bbox: latest.img.bbox,
+                action: existing?.action === 'replace' ? 'replace' : 'transform',
+                image_data_url: existing?.image_data_url,
+                target_bbox: latest.currentBbox,
+              },
+            };
+          });
+        }
+      }
+      setImgDragState(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [isImgDragging]);
+
+  function handleReplaceNativeImage(file: File) {
+    if (!selectedNativeImg) return;
+    const targetImg = selectedNativeImg;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+      setNativeImageEdits(prev => {
+        const existing = prev[targetImg.id];
+        return {
+          ...prev,
+          [targetImg.id]: {
+            kind: 'image',
+            id: targetImg.id,
+            xref: targetImg.xref,
+            page: targetImg.page,
+            bbox: targetImg.bbox,
+            action: 'replace',
+            target_bbox: existing?.target_bbox || targetImg.bbox,
+            image_data_url: dataUrl,
+          },
+        };
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // Live Authoritative PDF Preview for Native Existing-Text & Embedded-Image Edits
+  useEffect(() => {
+    const editsList: object[] = [
+      ...Object.values(nativeEdits),
+      ...Object.values(nativeImageEdits),
+    ];
     if (editsList.length === 0) {
       setPreviewPdf(prev => {
         void prev?.cleanup().catch(() => undefined);
@@ -192,7 +353,7 @@ export default function PdfEditor() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [nativeEdits, sourceBytes, data]);
+  }, [nativeEdits, nativeImageEdits, sourceBytes, data]);
 
   useEffect(() => {
     const docId = data?.id || id;
@@ -208,9 +369,42 @@ export default function PdfEditor() {
 
     const task = loadPdf(fileUrl(docId));
     void task.promise
-      .then(value => {
+      .then(async value => {
         if (disposed) return;
         setPdf(value);
+        // Retrieve embedded document outline / bookmarks
+        try {
+          const rawOutline = await value.getOutline();
+          if (!disposed && rawOutline?.length) {
+            const resolveItems = async (list: typeof rawOutline): Promise<OutlineItem[]> => {
+              const out: OutlineItem[] = [];
+              for (const item of list) {
+                let pageNumber: number | null = null;
+                try {
+                  const dest = typeof item.dest === 'string' ? await value.getDestination(item.dest) : item.dest;
+                  if (Array.isArray(dest) && dest[0]) {
+                    const idx = await value.getPageIndex(dest[0] as Parameters<PDFDocumentProxy['getPageIndex']>[0]);
+                    pageNumber = idx + 1;
+                  }
+                } catch {
+                  pageNumber = null;
+                }
+                out.push({
+                  title: item.title || 'Untitled section',
+                  pageNumber,
+                  items: item.items?.length ? await resolveItems(item.items) : [],
+                });
+              }
+              return out;
+            };
+            const resolved = await resolveItems(rawOutline);
+            if (!disposed) setOutline(resolved);
+          } else if (!disposed) {
+            setOutline([]);
+          }
+        } catch {
+          if (!disposed) setOutline([]);
+        }
         // Also retrieve raw source bytes directly from PDF.js proxy for export reliability
         void value.getData().then(bytes => {
           if (!disposed) setSourceBytes(bytes);
@@ -248,9 +442,102 @@ export default function PdfEditor() {
     return () => obs.disconnect();
   }, [pdf]);
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const base = scaleRef.current || 1;
+      const factor = Math.exp(-e.deltaY * 0.0025);
+      const next = Math.max(0.2, Math.min(3.5, Number((base * factor).toFixed(3))));
+      setZoom(next);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [pdf]);
+
+  useEffect(() => {
+    const onFullscreenChange = () => setIsFullscreen(Boolean(window.document.fullscreenElement));
+    window.document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => window.document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!resizingSidebar) return;
+    const onMove = (e: PointerEvent) => {
+      setSidebarWidth(Math.max(180, Math.min(360, e.clientX)));
+    };
+    const onUp = () => setResizingSidebar(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [resizingSidebar]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setDocMatches([]);
+    setDocSearchMsg('');
+    const q = docSearch.trim().toLocaleLowerCase();
+    if (!pdf || !q) return;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const found: number[] = [];
+        try {
+          for (let i = 1; i <= pdf.numPages; i++) {
+            if (cancelled) return;
+            setDocSearchMsg(`Searching ${i}/${pdf.numPages}…`);
+            const txt = (await (await pdf.getPage(i)).getTextContent()).items
+              .map(it => ('str' in it ? it.str : ''))
+              .join(' ');
+            if (txt.toLocaleLowerCase().includes(q)) found.push(i);
+          }
+          if (!cancelled) {
+            setDocMatches(found);
+            setDocSearchMsg(found.length ? `${found.length} ${found.length === 1 ? 'page' : 'pages'} matched` : 'No matches found.');
+          }
+        } catch {
+          if (!cancelled) setDocSearchMsg('Search failed.');
+        }
+      })();
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [pdf, docSearch]);
+
+  const goToPage = useCallback((targetPage: number) => {
+    if (!data) return;
+    const clamped = Math.max(1, Math.min(data.page_count, Math.round(targetPage)));
+    setPage(clamped);
+    if (viewMode === 'continuous') {
+      scrollRef.current?.querySelector(`[data-page="${clamped}"]`)?.scrollIntoView({ block: 'start' });
+    } else if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [data, viewMode]);
+
+  async function toggleFullscreen() {
+    try {
+      if (window.document.fullscreenElement) {
+        await window.document.exitFullscreen();
+      } else if (editorRootRef.current?.requestFullscreen) {
+        await editorRootRef.current.requestFullscreen();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const currentInfo = data?.pages[page - 1] ?? data?.pages[0];
   const dims = currentInfo ? pageDimensions(currentInfo.width, currentInfo.height, 0) : { width: 612, height: 792 };
-  const scale = typeof zoom === 'number' ? zoom : fitScale(dims.width, dims.height, viewport.width, viewport.height, zoom);
+  const effectiveViewportW = viewMode === 'two-page' ? Math.max(300, (viewport.width - 36) / 2) : viewport.width;
+  const scale = typeof zoom === 'number' ? zoom : fitScale(dims.width, dims.height, effectiveViewportW, viewport.height, zoom);
+  scaleRef.current = scale;
 
   function pushObjects(next: EditorObject[]) {
     setHistory(h => commitHistory(h, next));
@@ -267,6 +554,32 @@ export default function PdfEditor() {
     setSelectedIds(new Set());
   }
 
+  function copySelected() {
+    if (!selectedIds.size) return;
+    setClipboard(objects.filter(o => selectedIds.has(o.id)).map(o => ({ ...o })));
+    setStatusMsg(`Copied ${selectedIds.size} ${selectedIds.size === 1 ? 'object' : 'objects'}.`);
+  }
+
+  function cutSelected() {
+    if (!selectedIds.size) return;
+    setClipboard(objects.filter(o => selectedIds.has(o.id)).map(o => ({ ...o })));
+    deleteSelected();
+  }
+
+  function pasteClipboard() {
+    if (!clipboard.length) return;
+    const pasted = clipboard.map(o => ({
+      ...o,
+      id: `obj-${crypto.randomUUID()}`,
+      pageIndex: page - 1,
+      x: o.x + 16,
+      y: o.y + 16,
+    }));
+    pushObjects([...objects, ...pasted]);
+    setSelectedIds(new Set(pasted.map(p => p.id)));
+    setClipboard(pasted);
+  }
+
   // Keyboard shortcut listener
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -275,6 +588,10 @@ export default function PdfEditor() {
       if (isField) return;
 
       if (e.key === 'Escape') {
+        if (contextMenu) {
+          setContextMenu(null);
+          return;
+        }
         if (editingSpanId) {
           setEditingSpanId(null);
           return;
@@ -282,6 +599,60 @@ export default function PdfEditor() {
         setSelectedIds(new Set());
         setSelectedSpan(null);
         setTool('select');
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSidebarOpen(true);
+        setSidebarTab('search');
+        requestAnimationFrame(() => docSearchInputRef.current?.focus());
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        setZoom(Math.min(3.5, scale + 0.15));
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === '-') {
+        e.preventDefault();
+        setZoom(Math.max(0.2, scale - 0.15));
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+        e.preventDefault();
+        setZoom(1);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedIds.size > 0) {
+        e.preventDefault();
+        copySelected();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selectedIds.size > 0) {
+        e.preventDefault();
+        cutSelected();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard.length > 0) {
+        e.preventDefault();
+        pasteClipboard();
+        return;
+      }
+
+      if ((e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setTool('select');
+        return;
+      }
+
+      if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setTool('hand');
         return;
       }
 
@@ -367,7 +738,7 @@ export default function PdfEditor() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedIds, objects]);
+  }, [selectedIds, objects, clipboard, contextMenu, editingSpanId, selectedSpan, tool, nativeEdits, nativeEditsPast, nativeEditsFuture, page, sourceBytes]);
 
   function addObjectOnPage(pageIndex: number, ptX: number, ptY: number, kind: EditorObjectKind, extra: Partial<EditorObject> = {}) {
     const defaults: Record<EditorObjectKind, Partial<EditorObject>> = {
@@ -406,8 +777,9 @@ export default function PdfEditor() {
   }
 
   function handleCanvasClick(pageIndex: number, e: React.MouseEvent<HTMLDivElement>) {
-    if (tool === 'select' || tool === 'edit-text') {
-      if (e.target === e.currentTarget) {
+    setContextMenu(null);
+    if (tool === 'select' || tool === 'edit-text' || tool === 'hand') {
+      if (e.target === e.currentTarget && tool !== 'hand') {
         setSelectedIds(new Set());
         setSelectedSpan(null);
       }
@@ -421,6 +793,15 @@ export default function PdfEditor() {
   }
 
   function handleCanvasPointerDown(pageIndex: number, e: React.PointerEvent<HTMLDivElement>) {
+    if (tool === 'hand' && scrollRef.current) {
+      setPanState({
+        startX: e.clientX,
+        startY: e.clientY,
+        scrollLeft: scrollRef.current.scrollLeft,
+        scrollTop: scrollRef.current.scrollTop,
+      });
+      return;
+    }
     if (tool !== 'ink') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ptX = (e.clientX - rect.left) / scale;
@@ -456,11 +837,35 @@ export default function PdfEditor() {
     const dy = (e.clientY - dragState.startClientY) / scale;
 
     if (dragState.kind === 'move') {
+      const pageMeta = data?.pages[pageIndex];
+      const pw = pageMeta?.width ?? 612;
+      const ph = pageMeta?.height ?? 792;
+      let nextX = Math.max(0, dragState.origX + dx);
+      let nextY = Math.max(0, dragState.origY + dy);
+      let guideX: number | undefined;
+      let guideY: number | undefined;
+      const centerObjX = nextX + dragState.origW / 2;
+      const centerObjY = nextY + dragState.origH / 2;
+      if (Math.abs(centerObjX - pw / 2) < 6) {
+        nextX = pw / 2 - dragState.origW / 2;
+        guideX = pw / 2;
+      } else if (Math.abs(nextX - 36) < 5) {
+        nextX = 36;
+        guideX = 36;
+      } else if (Math.abs(nextX + dragState.origW - (pw - 36)) < 5) {
+        nextX = pw - 36 - dragState.origW;
+        guideX = pw - 36;
+      }
+      if (Math.abs(centerObjY - ph / 2) < 6) {
+        nextY = ph / 2 - dragState.origH / 2;
+        guideY = ph / 2;
+      }
+      setSnapGuide(guideX !== undefined || guideY !== undefined ? { x: guideX, y: guideY } : null);
       setHistory(h => ({
         ...h,
         present: h.present.map(o => {
           if (o.id !== dragState.objId || o.pageIndex !== pageIndex) return o;
-          return { ...o, x: Math.max(0, dragState.origX + dx), y: Math.max(0, dragState.origY + dy) };
+          return { ...o, x: nextX, y: nextY };
         }),
       }));
       return;
@@ -517,7 +922,18 @@ export default function PdfEditor() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        addObjectOnPage(page - 1, 72, 100, 'image', { imageDataUrl: reader.result });
+        addObjectOnPage(page - 1, 72, 100, 'image', { imageDataUrl: reader.result, lockAspectRatio: true });
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleReplaceSelectedImage(file: File | undefined) {
+    if (!file || !primarySelected) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        updateSelected({ imageDataUrl: reader.result });
       }
     };
     reader.readAsDataURL(file);
@@ -538,6 +954,7 @@ export default function PdfEditor() {
         text: repairLegacyKhmerArtifacts(s.text),
       }));
       setNativeSpansByPage(prev => ({ ...prev, [pageNum]: cleanedSpans }));
+      setNativeImagesByPage(prev => ({ ...prev, [pageNum]: res.images || [] }));
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Could not extract page text spans.');
     } finally {
@@ -559,7 +976,27 @@ export default function PdfEditor() {
     setNativeEdits(updater);
   }
 
-  function commitSpanEdit(span: NativeTextSpan, newText: string, extra?: { font_name?: string; font_size?: number; color?: string }) {
+  function commitSpanEdit(
+    span: NativeTextSpan,
+    newText: string,
+    extra?: {
+      font_name?: string;
+      font_size?: number;
+      color?: string;
+      bold?: boolean;
+      italic?: boolean;
+      underline?: boolean;
+      strikethrough?: boolean;
+      link_url?: string;
+      line_height?: number;
+      align?: AlignOption;
+      box_width?: number;
+      target_origin?: [number, number];
+      runs?: NativeTextRun[];
+      orig_underline?: boolean;
+      orig_link_url?: string;
+    },
+  ) {
     setEditingSpanId(null);
     const cleanedNewText = repairLegacyKhmerArtifacts(newText);
     const resolvedDefaultFont = resolveEditorFontFamily(span.font, cleanedNewText);
@@ -567,8 +1004,42 @@ export default function PdfEditor() {
     const fontName = cleanPdfFontName(rawFont) || resolvedDefaultFont;
     const fontSize = extra?.font_size ?? editingFontSize ?? span.font_size;
     const color = extra?.color || editingColor || span.color;
+    const bold = extra?.bold ?? editingBold;
+    const italic = extra?.italic ?? editingItalic;
+    const underline = extra?.underline ?? editingUnderline;
+    const strikethrough = extra?.strikethrough ?? editingStrike;
+    const link_url = extra?.link_url ?? editingLinkUrl;
+    const line_height = extra?.line_height ?? editingLineHeight;
+    const align = extra?.align ?? editingAlign;
+    const box_width = extra?.box_width ?? editingBoxWidth;
+    const target_origin = extra?.target_origin ?? nativeEdits[span.id]?.target_origin;
+    const runs = extra?.runs ?? nativeEdits[span.id]?.runs;
 
-    if (cleanedNewText === span.text && fontName === cleanPdfFontName(span.font) && fontSize === span.font_size && color === span.color) {
+    let nextFlags = span.flags & ~(16 | 2);
+    if (bold) nextFlags |= 16;
+    if (italic) nextFlags |= 2;
+
+    const origBold = Boolean(span.flags & 16);
+    const origItalic = Boolean(span.flags & 2);
+    const origUnderline = extra?.orig_underline ?? false;
+    const origLink = (extra?.orig_link_url ?? span.link_url ?? '').trim();
+    const moved = Boolean(
+      target_origin &&
+      (Math.abs(target_origin[0] - span.origin[0]) > 1 || Math.abs(target_origin[1] - span.origin[1]) > 1),
+    );
+
+    if (
+      cleanedNewText === span.text &&
+      fontName === cleanPdfFontName(span.font) &&
+      fontSize === span.font_size &&
+      color === span.color &&
+      bold === origBold &&
+      italic === origItalic &&
+      underline === origUnderline &&
+      !strikethrough &&
+      link_url.trim() === origLink &&
+      !moved
+    ) {
       if (nativeEdits[span.id]) {
         pushNativeEdits(prev => {
           const next = { ...prev };
@@ -584,15 +1055,23 @@ export default function PdfEditor() {
       page: span.page,
       bbox: span.bbox,
       origin: span.origin,
+      target_origin: moved ? target_origin : undefined,
       original_text: span.text,
       new_text: cleanedNewText,
       font_name: fontName,
       font_size: fontSize,
       color,
-      flags: span.flags,
+      flags: nextFlags,
+      underline,
+      strikethrough,
+      link_url: link_url.trim() || undefined,
+      line_height,
+      align,
+      box_width,
+      runs,
     };
     pushNativeEdits(prev => ({ ...prev, [span.id]: edit }));
-    setStatusMsg(`Edited text "${span.text}" -> "${newText}". Staged for native PDF export.`);
+    setStatusMsg(`Updated paragraph on page ${span.page}.`);
   }
 
   function revertSpanEdit(spanId: string) {
@@ -618,12 +1097,15 @@ export default function PdfEditor() {
     setBusy(true); setErrorMsg(null); setStatusMsg(null);
     try {
       let currentBytes = sourceBytes;
-      const editsList = Object.values(nativeEdits);
+      const editsList: object[] = [
+        ...Object.values(nativeEdits),
+        ...Object.values(nativeImageEdits),
+      ];
       if (editsList.length > 0) {
         if (previewBytes) {
           currentBytes = previewBytes;
         } else {
-          setStatusMsg(`Applying ${editsList.length} genuine native text edits to PDF...`);
+          setStatusMsg(`Applying ${editsList.length} genuine native edits to PDF...`);
           const f = new File(
             [sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength) as ArrayBuffer],
             data.filename,
@@ -711,73 +1193,136 @@ export default function PdfEditor() {
     pushObjects(alignEditorObjects(objects, selectedIds, action, dims.width, dims.height));
   }
 
+  const displayedPages = data
+    ? viewMode === 'continuous'
+      ? data.pages
+      : viewMode === 'single'
+      ? data.pages.filter(p => p.index + 1 === page)
+      : data.pages.filter(p => p.index + 1 === page || p.index + 1 === page + 1)
+    : [];
+
+  const sessionTabs = sessionFilesQuery.data?.files.slice(0, 6) ?? [];
+
+  function renderOutlineTree(nodes: OutlineItem[], depth = 0) {
+    return (
+      <ul className="outline-tree" style={{ paddingLeft: depth ? 12 : 0 }}>
+        {nodes.map((node, i) => (
+          <li key={`${depth}-${i}-${node.title}`}>
+            <button
+              type="button"
+              className="outline-item-btn"
+              disabled={!node.pageNumber}
+              onClick={() => node.pageNumber && goToPage(node.pageNumber)}
+            >
+              <span className="outline-item-title">{node.title}</span>
+              {node.pageNumber && <span className="outline-item-page">{node.pageNumber}</span>}
+            </button>
+            {node.items.length > 0 && renderOutlineTree(node.items, depth + 1)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
-    <div className="viewer" onPointerUp={() => setDragState(null)}>
-      <header className="viewer-header">
-        <div className="viewer-header-left">
-          <Link to={data ? `/documents/${data.id}` : '/'} className="icon-button" title="Back to viewer" aria-label="Back to viewer">
-            <ArrowLeft size={18} />
+    <div
+      ref={editorRootRef}
+      className="editor-workspace"
+      onPointerUp={() => {
+        setDragState(null);
+        setSnapGuide(null);
+        setPanState(null);
+      }}
+      onClick={() => {
+        if (contextMenu) setContextMenu(null);
+      }}
+    >
+      <header className="editor-top-header">
+        <div className="editor-top-left">
+          <Link to="/" className="editor-home-btn" title={t('editor.home')} aria-label={t('editor.home')}>
+            <Home size={16} aria-hidden="true" />
+            <span className="editor-home-label">Docera</span>
           </Link>
-          <div className="viewer-title">
-            <strong>{data ? data.filename : (fileQuery.isError ? 'Document not found' : 'PDF Editor')}</strong>
-            <span className="viewer-title-sub">
-              {data ? `${data.page_count} ${data.page_count === 1 ? 'page' : 'pages'} · ${objects.length} placed objects` : (fileQuery.isError ? 'Unable to load document' : 'Loading…')}
-              {Object.keys(nativeEdits).length > 0 && (
-                <span style={{ marginLeft: 8 }} className={`live-preview-pill ${isPreviewSyncing ? 'syncing' : ''}`}>
-                  {isPreviewSyncing ? 'Syncing WYSIWYG…' : `${Object.keys(nativeEdits).length} text ${Object.keys(nativeEdits).length === 1 ? 'edit' : 'edits'} live`}
-                </span>
-              )}
-            </span>
+          <div className="editor-doc-tabs" role="tablist" aria-label="Open documents">
+            {sessionTabs.length > 0 ? sessionTabs.map(doc => (
+              <button
+                key={doc.id}
+                type="button"
+                role="tab"
+                aria-selected={doc.id === id}
+                className={`editor-doc-tab ${doc.id === id ? 'active' : ''}`}
+                title={doc.filename}
+                onClick={() => {
+                  if (doc.id !== id) navigate(`/documents/${doc.id}/edit`);
+                }}
+              >
+                <FileText size={13} aria-hidden="true" />
+                <span>{doc.filename}</span>
+              </button>
+            )) : (
+              <div className="editor-doc-tab active">
+                <FileText size={13} aria-hidden="true" />
+                <span>{data ? data.filename : (fileQuery.isError ? 'Document not found' : 'PDF Editor')}</span>
+              </div>
+            )}
           </div>
+          {Object.keys(nativeEdits).length > 0 && (
+            <span className={`live-preview-pill ${isPreviewSyncing ? 'syncing' : ''}`}>
+              {isPreviewSyncing ? 'Syncing…' : `${Object.keys(nativeEdits).length} live`}
+            </span>
+          )}
         </div>
 
         {data && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <nav className="editor-mode-nav" aria-label="Editor modes">
-              <button
-                type="button"
-                className={`editor-mode-tab ${editorMode === 'edit' ? 'active' : ''}`}
-                onClick={() => {
-                  setEditorMode('edit');
-                  setTool('select');
-                }}
-              >
-                <PenTool size={13} /> Edit
-              </button>
-              <button
-                type="button"
-                className={`editor-mode-tab ${editorMode === 'annotate' ? 'active' : ''}`}
-                onClick={() => {
-                  setEditorMode('annotate');
-                  setTool('highlight');
-                }}
-              >
-                <Highlighter size={13} /> Annotate
-              </button>
-              <Link
-                to={data ? `/tools/organize?file_id=${data.id}` : '/tools/organize'}
-                className="editor-mode-tab"
-                title="Organize, merge, and split PDF pages"
-              >
-                <Square size={13} /> Organize
-              </Link>
-              <Link
-                to="/tools/forms-sign"
-                className="editor-mode-tab"
-                title="Fill forms and sign documents"
-              >
-                <Signature size={13} /> Fill & Sign
-              </Link>
-            </nav>
-
-            <div className="document-actions">
-              <button className="button secondary small" disabled={busy || !sourceBytes} onClick={() => void runExport(true)}>
-                <Save size={15} /> Save copy
-              </button>
-              <button className="button primary small" disabled={busy || !sourceBytes} onClick={() => void runExport(false)}>
-                <Download size={15} /> Export PDF
-              </button>
-            </div>
+          <div className="editor-top-actions">
+            <button
+              type="button"
+              className="icon-button"
+              title="Undo (Ctrl+Z)"
+              aria-label={t('editor.undo')}
+              disabled={!history.past.length}
+              onClick={() => setHistory(undoHistory)}
+            >
+              <Undo2 size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title="Redo (Ctrl+Y)"
+              aria-label={t('editor.redo')}
+              disabled={!history.future.length}
+              onClick={() => setHistory(redoHistory)}
+            >
+              <Redo2 size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title="Search (Ctrl+F)"
+              aria-label={t('editor.searchTab')}
+              onClick={() => {
+                setSidebarOpen(true);
+                setSidebarTab('search');
+                requestAnimationFrame(() => docSearchInputRef.current?.focus());
+              }}
+            >
+              <Search size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title={t('editor.print')}
+              aria-label={t('editor.print')}
+              onClick={() => window.print()}
+            >
+              <Printer size={15} />
+            </button>
+            <button className="button secondary small" disabled={busy || !sourceBytes} onClick={() => void runExport(true)}>
+              <Save size={14} /> <span className="hide-sm">{t('editor.saveCopy')}</span>
+            </button>
+            <button className="button primary small" disabled={busy || !sourceBytes} onClick={() => void runExport(false)}>
+              <Download size={14} /> <span>{t('editor.exportPdf')}</span>
+            </button>
           </div>
         )}
       </header>
@@ -797,13 +1342,38 @@ export default function PdfEditor() {
 
       {data && pdf && (
         <>
-          <div className="viewer-toolbar" role="toolbar" aria-label="Editor tools">
+          <div className="editor-toolbar" role="toolbar" aria-label="Editor tools">
+            <button
+              type="button"
+              className="icon-button"
+              title="Toggle sidebar"
+              aria-label="Toggle sidebar"
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen(v => !v)}
+            >
+              {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+            </button>
+
+            <div className="toolbar-divider" />
+
             <div className="toolbar-segment">
-              <button className="icon-button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!history.past.length} onClick={() => setHistory(undoHistory)}>
-                <Undo2 size={16} />
+              <button
+                className={`toolbar-chip-btn ${tool === 'select' ? 'tool-active' : ''}`}
+                title="Select & transform (V / Esc)"
+                aria-label={t('editor.select')}
+                onClick={() => { setTool('select'); setSelectedSpan(null); }}
+              >
+                <MousePointer2 size={15} />
+                <span>{t('editor.select')}</span>
               </button>
-              <button className="icon-button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!history.future.length} onClick={() => setHistory(redoHistory)}>
-                <Redo2 size={16} />
+              <button
+                className={`toolbar-chip-btn ${tool === 'hand' ? 'tool-active' : ''}`}
+                title="Pan document (H)"
+                aria-label={t('editor.hand')}
+                onClick={() => { setTool('hand'); setSelectedSpan(null); }}
+              >
+                <Hand size={15} />
+                <span>{t('editor.hand')}</span>
               </button>
             </div>
 
@@ -811,40 +1381,36 @@ export default function PdfEditor() {
 
             <div className="toolbar-segment">
               <button
-                className={`icon-button ${tool === 'select' ? 'tool-active' : ''}`}
-                title="Select & transform (V / Esc)"
-                aria-label="Select"
-                onClick={() => { setTool('select'); setSelectedSpan(null); }}
-              >
-                <MousePointer2 size={16} />
-              </button>
-              <button
-                className={`icon-button ${tool === 'edit-text' ? 'tool-active' : ''}`}
+                className={`toolbar-chip-btn ${tool === 'edit-text' ? 'tool-active' : ''}`}
                 title="Edit Existing PDF Text (E)"
-                aria-label="Edit Existing Text"
+                aria-label={t('editor.editText')}
                 onClick={() => {
+                  setEditorMode('edit');
                   setTool('edit-text');
                   setSelectedIds(new Set());
                   if (sourceBytes) void loadSpansForPage(page);
                 }}
               >
-                <PenTool size={16} />
+                <PenTool size={15} />
+                <span>{t('editor.editText')}</span>
               </button>
               <button
-                className={`icon-button ${tool === 'text' ? 'tool-active' : ''}`}
+                className={`toolbar-chip-btn ${tool === 'text' ? 'tool-active' : ''}`}
                 title="Insert text box (T)"
-                aria-label="Insert text"
+                aria-label={t('editor.addText')}
                 onClick={() => { setTool('text'); setSelectedSpan(null); }}
               >
-                <Type size={16} />
+                <Type size={15} />
+                <span>{t('editor.addText')}</span>
               </button>
               <button
-                className="icon-button"
+                className="toolbar-chip-btn"
                 title="Insert image"
-                aria-label="Insert image"
+                aria-label={t('editor.addImage')}
                 onClick={() => imageInputRef.current?.click()}
               >
-                <ImageIcon size={16} />
+                <ImageIcon size={15} />
+                <span>{t('editor.addImage')}</span>
               </button>
               <input
                 ref={imageInputRef}
@@ -853,14 +1419,25 @@ export default function PdfEditor() {
                 className="visually-hidden"
                 onChange={e => { handleImageUpload(e.target.files?.[0]); e.target.value = ''; }}
               />
+              <input
+                ref={replaceImageInputRef}
+                type="file"
+                accept="image/png,image/jpeg"
+                className="visually-hidden"
+                onChange={e => { handleReplaceSelectedImage(e.target.files?.[0]); e.target.value = ''; }}
+              />
+            </div>
 
+            <div className="toolbar-divider" />
+
+            <div className="toolbar-segment">
               <button
                 className={`icon-button ${tool === 'rect' ? 'tool-active' : ''}`}
                 title="Rectangle shape"
                 aria-label="Rectangle"
                 onClick={() => setTool('rect')}
               >
-                <Square size={16} />
+                <Square size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'circle' ? 'tool-active' : ''}`}
@@ -868,7 +1445,7 @@ export default function PdfEditor() {
                 aria-label="Ellipse"
                 onClick={() => setTool('circle')}
               >
-                <Circle size={16} />
+                <Circle size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'line' ? 'tool-active' : ''}`}
@@ -876,7 +1453,7 @@ export default function PdfEditor() {
                 aria-label="Line"
                 onClick={() => setTool('line')}
               >
-                <Minus size={16} />
+                <Minus size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'arrow' ? 'tool-active' : ''}`}
@@ -884,7 +1461,7 @@ export default function PdfEditor() {
                 aria-label="Arrow"
                 onClick={() => setTool('arrow')}
               >
-                <ArrowUpRight size={16} />
+                <ArrowUpRight size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'ink' ? 'tool-active' : ''}`}
@@ -892,7 +1469,7 @@ export default function PdfEditor() {
                 aria-label="Freehand draw"
                 onClick={() => setTool('ink')}
               >
-                <PenTool size={16} />
+                <PenTool size={15} />
               </button>
             </div>
 
@@ -903,85 +1480,73 @@ export default function PdfEditor() {
                 className={`icon-button ${tool === 'highlight' ? 'tool-active' : ''}`}
                 title="Highlight annotation (/Annots)"
                 aria-label="Highlight"
-                onClick={() => setTool('highlight')}
+                onClick={() => { setEditorMode('annotate'); setTool('highlight'); }}
               >
-                <Highlighter size={16} />
+                <Highlighter size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'underline' ? 'tool-active' : ''}`}
                 title="Underline annotation"
                 aria-label="Underline"
-                onClick={() => setTool('underline')}
+                onClick={() => { setEditorMode('annotate'); setTool('underline'); }}
               >
-                <Underline size={16} />
+                <Underline size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'strikeout' ? 'tool-active' : ''}`}
                 title="Strikeout annotation"
                 aria-label="Strikeout"
-                onClick={() => setTool('strikeout')}
+                onClick={() => { setEditorMode('annotate'); setTool('strikeout'); }}
               >
-                <Strikethrough size={16} />
+                <Strikethrough size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'note' ? 'tool-active' : ''}`}
                 title="Sticky note comment"
                 aria-label="Sticky note"
-                onClick={() => setTool('note')}
+                onClick={() => { setEditorMode('annotate'); setTool('note'); }}
               >
-                <StickyNote size={16} />
+                <StickyNote size={15} />
               </button>
               <button
                 className={`icon-button ${tool === 'stamp' ? 'tool-active' : ''}`}
                 title="Stamp approval annotation"
                 aria-label="Stamp"
-                onClick={() => setTool('stamp')}
+                onClick={() => { setEditorMode('annotate'); setTool('stamp'); }}
               >
-                <Stamp size={16} />
+                <Stamp size={15} />
               </button>
               <button
-                className="icon-button"
+                className="toolbar-chip-btn"
                 title="Draw, type, or upload visual signature"
-                aria-label="Visual signature"
+                aria-label={t('editor.sign')}
                 onClick={() => setShowSigModal(true)}
               >
-                <Signature size={16} />
+                <Signature size={15} />
+                <span>{t('editor.sign')}</span>
               </button>
             </div>
 
             <div className="toolbar-divider" />
 
-            <div className="toolbar-segment zoom-controls">
-              <button className="icon-button" aria-label="Zoom out" onClick={() => setZoom(Math.max(0.25, scale - 0.15))}>
-                <Minus size={15} />
-              </button>
-              <select
-                className="zoom-select"
-                aria-label="Select zoom level"
-                value={typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : zoom}
-                onChange={e => {
-                  const val = e.target.value;
-                  if (val === 'width' || val === 'page') setZoom(val);
-                  else setZoom(parseFloat(val) / 100);
-                }}
-              >
-                <option value="width">Fit Width</option>
-                <option value="page">Fit Page</option>
-                <option value="50%">50%</option>
-                <option value="75%">75%</option>
-                <option value="100%">100%</option>
-                <option value="125%">125%</option>
-                <option value="150%">150%</option>
-                <option value="200%">200%</option>
-              </select>
-              <button className="icon-button" aria-label="Zoom in" onClick={() => setZoom(Math.min(2.5, scale + 0.15))}>
-                <Plus size={15} />
-              </button>
+            <div className="toolbar-segment">
+              <Link to={`/tools/organize?mode=pages&file_id=${data.id}`} className="toolbar-chip-link" title={t('editor.organize')}>
+                <Scissors size={14} />
+                <span>{t('editor.organize')}</span>
+              </Link>
+              <Link to={`/tools/security?file_id=${data.id}`} className="toolbar-chip-link" title={t('editor.protect')}>
+                <Shield size={14} />
+                <span>{t('editor.protect')}</span>
+              </Link>
+              <Link to={`/tools/ocr?file_id=${data.id}`} className="toolbar-chip-link" title={t('editor.ocr')}>
+                <ScanText size={14} />
+                <span>{t('editor.ocr')}</span>
+              </Link>
             </div>
 
-            {tool !== 'select' && (
+            {tool !== 'select' && tool !== 'hand' && (
               <span className="tool-hint-badge">
-                Click canvas to place {tool}
+                {tool === 'edit-text' ? 'Click any text on page' : `Click page to place ${tool}`}
               </span>
             )}
           </div>
@@ -1197,133 +1762,415 @@ export default function PdfEditor() {
             </div>
           )}
 
-          <div className="editor-body">
-            {/* Left Rail: Thumbnails */}
-            <aside className="page-panel is-open" aria-label="Page thumbnails rail">
-              <div className="panel-header">
-                <h3 className="pages-label">Pages <span>{data.page_count}</span></h3>
+          <div
+            className="editor-body"
+            style={{
+              gridTemplateColumns: sidebarOpen
+                ? `${sidebarWidth}px minmax(0, 1fr) var(--properties-width)`
+                : '0px minmax(0, 1fr) var(--properties-width)',
+            }}
+          >
+            {/* Left Sidebar: Collapsible & Resizable Tool/Navigation Panel */}
+            <aside
+              className={`editor-sidebar ${sidebarOpen ? 'is-open' : 'is-collapsed'}`}
+              aria-label="Editor navigation and tools"
+              hidden={!sidebarOpen}
+            >
+              <div className="editor-sidebar-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected={sidebarTab === 'tools'} className={`sidebar-mini-tab ${sidebarTab === 'tools' ? 'active' : ''}`} onClick={() => setSidebarTab('tools')} title={t('editor.toolsTab')}>
+                  <Wrench size={14} />
+                </button>
+                <button type="button" role="tab" aria-selected={sidebarTab === 'pages'} className={`sidebar-mini-tab ${sidebarTab === 'pages' ? 'active' : ''}`} onClick={() => setSidebarTab('pages')} title={t('editor.pagesTab')}>
+                  <FileText size={14} />
+                </button>
+                <button type="button" role="tab" aria-selected={sidebarTab === 'outline'} className={`sidebar-mini-tab ${sidebarTab === 'outline' ? 'active' : ''}`} onClick={() => setSidebarTab('outline')} title={t('editor.outlineTab')}>
+                  <BookMarked size={14} />
+                </button>
+                <button type="button" role="tab" aria-selected={sidebarTab === 'search'} className={`sidebar-mini-tab ${sidebarTab === 'search' ? 'active' : ''}`} onClick={() => setSidebarTab('search')} title={t('editor.searchTab')}>
+                  <Search size={14} />
+                </button>
+                <button type="button" role="tab" aria-selected={sidebarTab === 'comments'} className={`sidebar-mini-tab ${sidebarTab === 'comments' ? 'active' : ''}`} onClick={() => setSidebarTab('comments')} title={t('editor.commentsTab')}>
+                  <MessageSquare size={14} />
+                </button>
               </div>
-              <ol className="thumbnail-list">
-                {data.pages.map(info => (
-                  <li key={info.index}>
-                    <button
-                      type="button"
-                      className={`thumbnail-button ${page === info.index + 1 ? 'selected' : ''}`}
-                      onClick={() => {
-                        setPage(info.index + 1);
-                        scrollRef.current?.querySelector(`[data-page="${info.index + 1}"]`)?.scrollIntoView({ block: 'start' });
-                      }}
-                    >
-                      <PageCanvas pdf={previewPdf || pdf} info={info} scale={110 / Math.max(info.width, info.height)} rotation={0} thumbnail />
-                      <span className="thumbnail-page-number">{info.index + 1}</span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
+
+              {sidebarTab === 'tools' && (
+                <div className="editor-tool-panel-list">
+                  <div className="editor-panel-section-title">{t('editor.toolsTab')}</div>
+                  <button type="button" className={`editor-panel-item ${tool === 'edit-text' ? 'active' : ''}`} onClick={() => { setTool('edit-text'); setSelectedIds(new Set()); if (sourceBytes) void loadSpansForPage(page); }}>
+                    <PenTool size={15} /> <span>{t('editor.editText')}</span>
+                  </button>
+                  <button type="button" className={`editor-panel-item ${tool === 'text' ? 'active' : ''}`} onClick={() => { setTool('text'); setSelectedSpan(null); }}>
+                    <Type size={15} /> <span>{t('editor.addText')}</span>
+                  </button>
+                  <button type="button" className="editor-panel-item" onClick={() => imageInputRef.current?.click()}>
+                    <ImageIcon size={15} /> <span>{t('editor.addImage')}</span>
+                  </button>
+                  <button type="button" className="editor-panel-item" onClick={() => setShowSigModal(true)}>
+                    <Signature size={15} /> <span>{t('editor.sign')}</span>
+                  </button>
+                  <button type="button" className={`editor-panel-item ${tool === 'highlight' ? 'active' : ''}`} onClick={() => setTool('highlight')}>
+                    <Highlighter size={15} /> <span>Highlight</span>
+                  </button>
+                  <button type="button" className={`editor-panel-item ${tool === 'note' ? 'active' : ''}`} onClick={() => setTool('note')}>
+                    <StickyNote size={15} /> <span>Sticky Note</span>
+                  </button>
+                  <button type="button" className={`editor-panel-item ${tool === 'stamp' ? 'active' : ''}`} onClick={() => setTool('stamp')}>
+                    <Stamp size={15} /> <span>Stamp</span>
+                  </button>
+                  <div className="editor-panel-divider" />
+                  <Link to={`/tools/organize?mode=pages&file_id=${data.id}`} className="editor-panel-item">
+                    <Scissors size={15} /> <span>{t('editor.organize')}</span>
+                  </Link>
+                  <Link to={`/tools/convert?file_id=${data.id}`} className="editor-panel-item">
+                    <FileText size={15} /> <span>{t('editor.convert')}</span>
+                  </Link>
+                  <Link to={`/tools/security?file_id=${data.id}`} className="editor-panel-item">
+                    <Lock size={15} /> <span>{t('editor.protect')}</span>
+                  </Link>
+                </div>
+              )}
+
+              {sidebarTab === 'pages' && (
+                <>
+                  <div className="panel-header">
+                    <h3 className="pages-label">{t('editor.pagesTab')} <span>{data.page_count}</span></h3>
+                  </div>
+                  <ol className="thumbnail-list">
+                    {data.pages.map(info => (
+                      <li key={info.index}>
+                        <button
+                          type="button"
+                          className={`thumbnail-button ${page === info.index + 1 ? 'selected' : ''}`}
+                          onClick={() => goToPage(info.index + 1)}
+                        >
+                          <PageCanvas pdf={previewPdf || pdf} info={info} scale={110 / Math.max(info.width, info.height)} rotation={0} thumbnail />
+                          <span className="thumbnail-page-number">{info.index + 1}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+
+              {sidebarTab === 'outline' && (
+                <div className="sidebar-outline-pane">
+                  {outline.length ? renderOutlineTree(outline) : <p className="sidebar-empty-hint">{t('editor.noOutline')}</p>}
+                </div>
+              )}
+
+              {sidebarTab === 'search' && (
+                <div className="sidebar-search-pane">
+                  <label className="document-search">
+                    <Search size={14} aria-hidden="true" />
+                    <input
+                      ref={docSearchInputRef}
+                      type="search"
+                      value={docSearch}
+                      onChange={e => setDocSearch(e.target.value)}
+                      placeholder={t('editor.searchPlaceholder')}
+                      aria-label={t('editor.searchPlaceholder')}
+                    />
+                  </label>
+                  {docSearch && (
+                    <div className="search-results">
+                      <p role="status">{docSearchMsg}</p>
+                      {docMatches.length > 0 && (
+                        <ul>
+                          {docMatches.map(pNum => (
+                            <li key={pNum}>
+                              <button type="button" onClick={() => goToPage(pNum)}>
+                                Page {pNum} <ChevronRight size={13} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {sidebarTab === 'comments' && (
+                <div className="sidebar-comments-pane">
+                  {objects.filter(o => o.kind === 'note' || o.kind === 'highlight' || o.kind === 'underline' || o.kind === 'strikeout' || o.kind === 'stamp').length === 0 ? (
+                    <p className="sidebar-empty-hint">{t('editor.noComments')}</p>
+                  ) : (
+                    <ul className="comments-list">
+                      {objects
+                        .filter(o => o.kind === 'note' || o.kind === 'highlight' || o.kind === 'underline' || o.kind === 'strikeout' || o.kind === 'stamp')
+                        .map(c => (
+                          <li key={c.id}>
+                            <button
+                              type="button"
+                              className={`comment-list-btn ${selectedIds.has(c.id) ? 'active' : ''}`}
+                              onClick={() => {
+                                goToPage(c.pageIndex + 1);
+                                setSelectedIds(new Set([c.id]));
+                                setTool('select');
+                              }}
+                            >
+                              <span className="comment-kind-tag">{c.kind} · p.{c.pageIndex + 1}</span>
+                              <span className="comment-preview">{c.text || c.stampLabel || 'Annotation'}</span>
+                            </button>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div
+                className="sidebar-resizer-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize sidebar"
+                onPointerDown={e => {
+                  e.preventDefault();
+                  setResizingSidebar(true);
+                }}
+              />
             </aside>
 
             {/* Center Canvas: Pages Stack */}
-            <div ref={scrollRef} className="document-scroll" aria-label="Editor canvas viewport">
-              <div className="pages-stack">
-                {data.pages.map(info => {
+            <div
+              ref={scrollRef}
+              className={`document-scroll ${tool === 'hand' ? 'hand-cursor' : ''}`}
+              aria-label="Editor canvas viewport"
+              onPointerMove={e => {
+                if (panState && scrollRef.current) {
+                  scrollRef.current.scrollLeft = panState.scrollLeft - (e.clientX - panState.startX);
+                  scrollRef.current.scrollTop = panState.scrollTop - (e.clientY - panState.startY);
+                }
+              }}
+            >
+              <div className={`pages-stack ${viewMode === 'two-page' ? 'two-page-spread' : ''}`}>
+                {displayedPages.map(info => {
                   const pageObjs = objects.filter(o => o.pageIndex === info.index);
                   return (
-                    <div key={info.index} className="editor-page-wrapper" data-page={info.index + 1} style={{ position: 'relative' }}>
-                      <PageCanvas pdf={previewPdf || pdf} info={info} scale={scale} rotation={0} onActive={idx => setPage(idx + 1)} />
+                    <div
+                      key={info.index}
+                      className="editor-page-wrapper"
+                      data-page={info.index + 1}
+                      style={{ position: 'relative' }}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        setContextMenu({ x: e.clientX, y: e.clientY, pageIndex: info.index });
+                      }}
+                    >
+                      <PageCanvas pdf={previewPdf || pdf} info={info} scale={scale} rotation={0} search={docSearch} onActive={idx => setPage(idx + 1)} />
                       <div
-                        className={`editor-overlay ${tool !== 'select' && tool !== 'edit-text' ? 'placing' : ''}`}
+                        className={`editor-overlay ${tool !== 'select' && tool !== 'edit-text' && tool !== 'hand' ? 'placing' : ''}`}
                         onClick={e => handleCanvasClick(info.index, e)}
                         onPointerDown={e => handleCanvasPointerDown(info.index, e)}
                         onPointerMove={e => handleCanvasPointerMove(info.index, e)}
                       >
-                        {/* Real Native Existing-PDF Text Spans Overlay */}
-                        {tool === 'edit-text' && (nativeSpansByPage[info.index + 1] || []).map(span => {
+                        {/* Alignment Snap Guides */}
+                        {snapGuide?.x !== undefined && (
+                          <div className="snap-guide-v" style={{ left: snapGuide.x * scale }} aria-hidden="true" />
+                        )}
+                        {snapGuide?.y !== undefined && (
+                          <div className="snap-guide-h" style={{ top: snapGuide.y * scale }} aria-hidden="true" />
+                        )}
+                        {/* Unified Adobe Acrobat / iLovePDF Paragraph Block Editing */}
+                        {tool === 'edit-text' && buildEditableTextBlocks(nativeSpansByPage[info.index + 1] || []).map(block => {
+                          const span = block.span;
                           const edit = nativeEdits[span.id];
                           const isHovered = hoveredSpanId === span.id;
                           const isSelected = selectedSpan?.id === span.id;
+                          const isEditing = editingSpanId === span.id;
                           const displayText = repairLegacyKhmerArtifacts(edit ? edit.new_text : span.text);
                           const rawFont = edit?.font_name || span.font;
                           const resolvedFont = resolveEditorFontFamily(rawFont, displayText);
 
-                          const spanStyle: React.CSSProperties = {
-                            position: 'absolute',
-                            left: span.bbox[0] * scale,
-                            top: span.bbox[1] * scale,
-                            width: Math.max(16, (span.bbox[2] - span.bbox[0]) * scale),
-                            height: Math.max(14, (span.bbox[3] - span.bbox[1]) * scale),
-                            zIndex: isSelected ? 25 : isHovered ? 20 : 12,
+                          const openParagraphForEdit = (clickPt?: { clientX: number; clientY: number }) => {
+                            setSelectedNativeImg(null);
+                            setSelectedSpan(span);
+                            setEditClickPoint(clickPt || null);
+                            const initial = edit ? edit.new_text : repairLegacyKhmerArtifacts(span.text);
+                            setEditingText(initial);
+                            setEditingFont(edit?.font_name || cleanPdfFontName(span.font) || resolvedFont);
+                            setEditingFontSize(edit?.font_size || span.font_size);
+                            setEditingColor(edit?.color || span.color);
+                            const activeFlags = edit?.flags ?? span.flags;
+                            setEditingBold(Boolean(activeFlags & 16));
+                            setEditingItalic(Boolean(activeFlags & 2));
+                            setEditingUnderline(Boolean(edit?.underline ?? (block.runs.length === 1 && block.runs[0]?.underline)));
+                            setEditingStrike(Boolean(edit?.strikethrough));
+                            const detectedLink = edit?.link_url || span.link_url || block.runs.find(r => r.link_url)?.link_url || '';
+                            setEditingLinkUrl(detectedLink);
+                            setShowSpanLinkInput(Boolean(detectedLink));
+                            setEditingAlign(edit?.align || block.detectedAlign);
+                            setEditingLineHeight(edit?.line_height || block.lineHeightRatio);
+                            setEditingBoxWidth(edit?.box_width);
+                            setEditingSpanId(span.id);
                           };
-
-                          const isEditing = editingSpanId === span.id;
 
                           if (isEditing) {
                             return (
                               <DirectPageTextEditor
-                                key={span.id}
+                                key={block.id}
                                 span={span}
                                 scale={scale}
                                 initialText={repairLegacyKhmerArtifacts(displayText)}
                                 fontFamily={resolvedFont}
+                                rawFontName={rawFont}
+                                initialRuns={edit?.runs || block.runs}
                                 fontSize={editingFontSize || span.font_size}
                                 color={editingColor || span.color}
+                                bold={editingBold}
+                                italic={editingItalic}
+                                underline={editingUnderline}
+                                strikethrough={editingStrike}
                                 textAlign={editingAlign}
+                                lineHeightRatio={editingLineHeight}
+                                initialBoxWidthPt={editingBoxWidth}
+                                initialTargetOrigin={edit?.target_origin}
+                                initialClickPoint={editClickPoint}
                                 pageWidth={info.width}
-                                onCommit={newText => {
+                                onCommit={(newText, finalWidthPt, targetOrigin, committedRuns) => {
                                   setEditingSpanId(null);
-                                  commitSpanEdit(span, newText, { font_name: editingFont, font_size: editingFontSize, color: editingColor });
+                                  setEditingBoxWidth(finalWidthPt);
+                                  commitSpanEdit(span, newText, {
+                                    font_name: editingFont,
+                                    font_size: editingFontSize,
+                                    color: editingColor,
+                                    bold: editingBold,
+                                    italic: editingItalic,
+                                    underline: editingUnderline,
+                                    strikethrough: editingStrike,
+                                    link_url: editingLinkUrl,
+                                    line_height: editingLineHeight,
+                                    align: editingAlign,
+                                    box_width: finalWidthPt,
+                                    target_origin: targetOrigin,
+                                    runs: committedRuns,
+                                    orig_underline: Boolean(block.runs.length === 1 && block.runs[0]?.underline),
+                                    orig_link_url: span.link_url || block.runs.find(r => r.link_url)?.link_url || '',
+                                  });
                                 }}
                                 onCancel={() => {
                                   setEditingSpanId(null);
                                   setEditingText(edit ? edit.new_text : span.text);
                                 }}
-                                onChange={newText => {
-                                  setEditingText(newText);
-                                }}
+                                onChange={newText => setEditingText(newText)}
                               />
                             );
                           }
 
+                          const dxPt = edit?.target_origin ? edit.target_origin[0] - span.origin[0] : 0;
+                          const dyPt = edit?.target_origin ? edit.target_origin[1] - span.origin[1] : 0;
+                          const boxLeftPt = block.bbox[0] + dxPt;
+                          const boxTopPt = block.bbox[1] + dyPt;
+                          const activeWidthPt = edit?.box_width ?? (block.bbox[2] - block.bbox[0]);
+                          const activeFontSize = edit?.font_size || span.font_size;
+                          const activeLineHeight = edit?.line_height || block.lineHeightRatio;
+                          const lineCountEstimate = edit
+                            ? Math.max(block.lineCount, displayText.split('\n').length)
+                            : block.lineCount;
+                          const blockHeightPt = Math.max(
+                            block.bbox[3] - block.bbox[1],
+                            lineCountEstimate * activeFontSize * activeLineHeight,
+                          );
+
                           return (
                             <div
-                              key={span.id}
-                              className={`existing-text-span ${isSelected ? 'selected' : ''} ${edit ? 'edited' : ''}`}
-                              style={spanStyle}
+                              key={block.id}
+                              className={`editable-paragraph-target ${isSelected ? 'selected' : ''} ${isHovered ? 'hovered' : ''} ${edit ? 'edited' : ''}`}
+                              style={{
+                                left: Math.max(0, boxLeftPt * scale - 2),
+                                top: Math.max(0, boxTopPt * scale - 2),
+                                width: Math.max(24, activeWidthPt * scale + 4),
+                                height: Math.max(18, blockHeightPt * scale + 4),
+                              }}
                               tabIndex={0}
                               role="button"
-                              aria-label={`Existing text: ${displayText}`}
-                              title={`Click to edit directly on page: "${displayText}"`}
+                              aria-label={`Editable paragraph: ${displayText}`}
+                              title="Click to edit paragraph"
                               onPointerEnter={() => setHoveredSpanId(span.id)}
                               onPointerLeave={() => setHoveredSpanId(null)}
                               onClick={e => {
                                 e.stopPropagation();
-                                setSelectedSpan(span);
-                                const initial = edit ? edit.new_text : repairLegacyKhmerArtifacts(span.text);
-                                setEditingText(initial);
-                                setEditingFont(edit?.font_name || cleanPdfFontName(span.font) || resolvedFont);
-                                setEditingFontSize(edit?.font_size || span.font_size);
-                                setEditingColor(edit?.color || span.color);
-                                setEditingSpanId(span.id);
+                                openParagraphForEdit({ clientX: e.clientX, clientY: e.clientY });
                               }}
                               onDoubleClick={e => {
                                 e.stopPropagation();
-                                setSelectedSpan(span);
-                                const initial = edit ? edit.new_text : repairLegacyKhmerArtifacts(span.text);
-                                setEditingText(initial);
-                                setEditingFont(edit?.font_name || cleanPdfFontName(span.font) || resolvedFont);
-                                setEditingFontSize(edit?.font_size || span.font_size);
-                                setEditingColor(edit?.color || span.color);
-                                setEditingSpanId(span.id);
+                                openParagraphForEdit({ clientX: e.clientX, clientY: e.clientY });
                               }}
                               onKeyDown={e => {
                                 if (e.key === 'Enter') {
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  setEditingSpanId(span.id);
+                                  openParagraphForEdit();
                                 }
                               }}
                             />
                           );
                         })}
+                        {/* Embedded PDF Images (click, drag-move, corner-resize, replace, or delete in Edit PDF mode) */}
+                        {tool === 'edit-text' && (nativeImagesByPage[info.index + 1] || [])
+                          .filter(img => nativeImageEdits[img.id]?.action !== 'delete')
+                          .map(img => {
+                            const imgEdit = nativeImageEdits[img.id];
+                            const isDraggingThis = imgDragState?.img.id === img.id;
+                            const activeBbox = isDraggingThis
+                              ? imgDragState.currentBbox
+                              : (imgEdit?.target_bbox || img.bbox);
+                            const isSel = selectedNativeImg?.id === img.id;
+                            const isHov = hoveredNativeImgId === img.id;
+                            const wPt = Math.max(16, activeBbox[2] - activeBbox[0]);
+                            const hPt = Math.max(16, activeBbox[3] - activeBbox[1]);
+                            return (
+                              <div
+                                key={img.id}
+                                className={`editable-image-target ${isSel ? 'selected' : ''} ${isHov ? 'hovered' : ''} ${imgEdit ? 'edited' : ''}`}
+                                style={{
+                                  left: activeBbox[0] * scale,
+                                  top: activeBbox[1] * scale,
+                                  width: wPt * scale,
+                                  height: hPt * scale,
+                                }}
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`Embedded image ${Math.round(wPt)} by ${Math.round(hPt)} points`}
+                                title="Drag to move or resize embedded image"
+                                onPointerEnter={() => setHoveredNativeImgId(img.id)}
+                                onPointerLeave={() => setHoveredNativeImgId(null)}
+                                onPointerDown={e => {
+                                  e.stopPropagation();
+                                  setSelectedSpan(null);
+                                  setEditingSpanId(null);
+                                  setSelectedNativeImg(img);
+                                  setImgDragState({
+                                    kind: 'move',
+                                    img,
+                                    startClientX: e.clientX,
+                                    startClientY: e.clientY,
+                                    origBbox: activeBbox,
+                                    currentBbox: activeBbox,
+                                  });
+                                }}
+                              >
+                                {isSel && (
+                                  <div
+                                    className="img-resize-handle"
+                                    title="Drag to resize (hold Shift for free aspect)"
+                                    onPointerDown={e => {
+                                      e.stopPropagation();
+                                      setImgDragState({
+                                        kind: 'resize',
+                                        img,
+                                        startClientX: e.clientX,
+                                        startClientY: e.clientY,
+                                        origBbox: activeBbox,
+                                        currentBbox: activeBbox,
+                                      });
+                                    }}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
                         {pageObjs.map(obj => {
                           const isSel = selectedIds.has(obj.id);
                           const style: React.CSSProperties = {
@@ -1368,12 +2215,25 @@ export default function PdfEditor() {
                               }}
                             >
                               {obj.kind === 'text' && (
-                                <div style={{ color: obj.color, fontSize: (obj.fontSize || 14) * scale, fontFamily: obj.fontFamily, textAlign: obj.align, lineHeight: obj.lineHeight, whiteSpace: 'pre-wrap' }}>
+                                <div
+                                  style={{
+                                    color: obj.color,
+                                    fontSize: (obj.fontSize || 14) * scale,
+                                    fontFamily: obj.fontFamily,
+                                    fontWeight: obj.bold ? 700 : 400,
+                                    fontStyle: obj.italic ? 'italic' : 'normal',
+                                    textDecoration: [obj.underline ? 'underline' : '', obj.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
+                                    letterSpacing: obj.letterSpacing ? `${obj.letterSpacing * scale}px` : undefined,
+                                    textAlign: obj.align,
+                                    lineHeight: obj.lineHeight,
+                                    whiteSpace: 'pre-wrap',
+                                  }}
+                                >
                                   {obj.text}
                                 </div>
                               )}
                               {(obj.kind === 'image' || obj.kind === 'signature') && obj.imageDataUrl && (
-                                <img src={obj.imageDataUrl} alt={obj.kind} style={{ width: '100%', height: '100%', objectFit: 'contain', pointerEvents: 'none' }} />
+                                <img src={obj.imageDataUrl} alt={obj.kind} style={{ width: '100%', height: '100%', objectFit: obj.lockAspectRatio !== false ? 'contain' : 'fill', pointerEvents: 'none' }} />
                               )}
                               {obj.kind === 'rect' && (
                                 <div style={{ width: '100%', height: '100%', border: `${(obj.strokeWidth || 2) * scale}px solid ${obj.color}`, background: obj.fillColor === 'transparent' ? 'transparent' : obj.fillColor }} />
@@ -1390,8 +2250,22 @@ export default function PdfEditor() {
                               {obj.kind === 'highlight' && <div style={{ width: '100%', height: '100%', background: obj.color, opacity: 0.45 }} />}
                               {obj.kind === 'underline' && <div style={{ width: '100%', height: '100%', borderBottom: `2px solid ${obj.color}` }} />}
                               {obj.kind === 'strikeout' && <div style={{ width: '100%', height: '50%', borderBottom: `2px solid ${obj.color}` }} />}
-                              {obj.kind === 'note' && <div title={obj.text} style={{ width: '100%', height: '100%', background: obj.color, border: '1px solid #1c302e', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }}>✎</div>}
+                              {obj.kind === 'note' && (
+                                <div title={obj.text} style={{ width: '100%', height: '100%', background: obj.color, border: '1px solid var(--border-strong)', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#24262B' }}>
+                                  <StickyNote size={13} aria-hidden="true" />
+                                </div>
+                              )}
                               {obj.kind === 'stamp' && <div style={{ width: '100%', height: '100%', border: `2px solid ${obj.color}`, color: obj.color, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 * scale }}>{obj.stampLabel || 'APPROVED'}</div>}
+
+                              {/* Floating Contextual Quick Bar */}
+                              {isSel && primarySelected?.id === obj.id && (
+                                <div className="floating-object-bar" onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+                                  <button type="button" title="Duplicate (Ctrl+D)" aria-label="Duplicate" onClick={() => { const d = duplicateEditorObjects(objects, selectedIds); pushObjects(d.next); setSelectedIds(new Set(d.newIds)); }}><Copy size={12} /></button>
+                                  <button type="button" title="Copy (Ctrl+C)" aria-label="Copy" onClick={copySelected}><Clipboard size={12} /></button>
+                                  <button type="button" title="Bring Forward" aria-label="Bring Forward" onClick={() => pushObjects(reorderZIndex(objects, selectedIds, 'bringForward'))}><ArrowUp size={12} /></button>
+                                  <button type="button" title="Delete (Del)" aria-label="Delete" onClick={deleteSelected}><Trash2 size={12} /></button>
+                                </div>
+                              )}
 
                               {/* 4-corner interactive resize handles */}
                               {isSel && obj.kind !== 'ink' && (
@@ -1495,16 +2369,26 @@ export default function PdfEditor() {
               </div>
             </div>
 
-            {/* Right Rail: Properties & Native Stream Inspector */}
-            <aside className="properties-panel" aria-label="Properties inspector">
+            {/* Right Rail: Contextual Properties Inspector (Desktop panel / Mobile bottom sheet) */}
+            <aside className={`properties-panel ${mobilePropsOpen ? 'is-mobile-sheet-open' : ''}`} aria-label="Properties inspector">
               <div className="panel-header">
-                <h3>Properties</h3>
-                {tool === 'edit-text' && (
-                  <span className="native-badge-pill"><PenTool size={11} /> Existing Text</span>
-                )}
-                {selectedObjects.length > 0 && tool !== 'edit-text' && (
-                  <span className="badge available">{selectedObjects.length} selected</span>
-                )}
+                <h3>{t('editor.properties')}</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {tool === 'edit-text' && (
+                    <span className="native-badge-pill"><PenTool size={11} /> Existing Text</span>
+                  )}
+                  {selectedObjects.length > 0 && tool !== 'edit-text' && (
+                    <span className="badge available">{selectedObjects.length} selected</span>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button small mobile-props-close"
+                    aria-label="Close properties"
+                    onClick={() => setMobilePropsOpen(false)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
               </div>
 
               {/* Native Existing-Text Inspector */}
@@ -1547,6 +2431,8 @@ export default function PdfEditor() {
                         padding: '6px 8px',
                         borderRadius: 4,
                         border: '1px solid var(--border)',
+                        background: 'var(--bg-surface)',
+                        color: 'var(--text-primary)',
                       }}
                     />
                     {detectLegacyKhmerArtifacts(editingText) && (
@@ -1554,7 +2440,7 @@ export default function PdfEditor() {
                         <button
                           type="button"
                           className="button quiet small"
-                          style={{ color: '#b45309', background: '#fef3c7', borderColor: '#fde68a' }}
+                          style={{ color: 'var(--amber-text)', background: 'var(--amber-bg)', borderColor: 'var(--amber-border)' }}
                           title="Repairs Limon/ABC visual keyboard typing artifacts into clean standard Unicode Khmer."
                           onClick={() => setEditingText(repairLegacyKhmerArtifacts(editingText))}
                         >
@@ -1564,88 +2450,194 @@ export default function PdfEditor() {
                     )}
                   </div>
 
-                  <div className="prop-row">
-                    <span className="prop-label">Font</span>
-                    <select value={editingFont} onChange={e => setEditingFont(e.target.value)}>
-                      <option value={cleanPdfFontName(selectedSpan.font)}>{cleanPdfFontName(selectedSpan.font)} (Detected)</option>
-                      <optgroup label="Khmer Fonts">
-                        <option value="KhmerOSBattambang">KhmerOS Battambang</option>
-                        <option value="KhmerOS">KhmerOS (Regular)</option>
-                        <option value="KhmerOSMuol">KhmerOS Muol (Heading)</option>
-                        <option value="KhmerOSMuolLight">KhmerOS Muol Light</option>
-                        <option value="KhmerOSMuolPali">KhmerOS Muol Pali</option>
-                        <option value="KhmerOSSiemreap">KhmerOS Siemreap</option>
-                        <option value="KhmerOSBokor">KhmerOS Bokor</option>
-                        <option value="KhmerOSContent">KhmerOS Content</option>
-                        <option value="KhmerOSFasthand">KhmerOS Fasthand</option>
-                        <option value="KhmerOSFreehand">KhmerOS Freehand</option>
-                        <option value="KhmerOSMetalChrieng">KhmerOS Metal Chrieng</option>
-                        <option value="KhmerOSSys">KhmerOS Sys</option>
-                        <option value="Noto Sans Khmer">Noto Sans Khmer</option>
-                        <option value="Noto Serif Khmer">Noto Serif Khmer</option>
-                      </optgroup>
-                      <optgroup label="Standard Latin Fonts">
-                        <option value="helv">Helvetica / Arial (Standard Sans)</option>
-                        <option value="times-roman">Times Roman (Standard Serif)</option>
-                        <option value="courier">Courier (Monospace)</option>
-                      </optgroup>
-                    </select>
-                  </div>
-
-                  <div className="prop-row">
-                    <span className="prop-label">Size</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <button
-                        type="button"
-                        className="button quiet small"
-                        style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
-                        onClick={() => setEditingFontSize(s => Math.max(6, s - 1))}
-                        title="Decrease font size"
+                  <div className="text-styles-section">
+                    <span className="text-styles-heading">Text Styles</span>
+                    <div className="text-styles-font-row">
+                      <select
+                        aria-label="Font family"
+                        value={editingFont}
+                        onChange={e => {
+                          const nextFont = e.target.value;
+                          setEditingFont(nextFont);
+                          if (nativeEdits[selectedSpan.id]) {
+                            commitSpanEdit(selectedSpan, editingText, { font_name: nextFont });
+                          }
+                        }}
                       >
-                        -
-                      </button>
-                      <input
-                        type="number"
-                        min={6}
-                        max={120}
-                        step={0.5}
-                        value={editingFontSize}
-                        onChange={e => setEditingFontSize(Number(e.target.value))}
-                        style={{ width: 50, textAlign: 'center', height: 26, padding: '2px 4px' }}
-                      />
-                      <button
-                        type="button"
-                        className="button quiet small"
-                        style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
-                        onClick={() => setEditingFontSize(s => Math.min(120, s + 1))}
-                        title="Increase font size"
+                        <option value={cleanPdfFontName(selectedSpan.font)}>{cleanPdfFontName(selectedSpan.font)} (Detected)</option>
+                        <optgroup label="Khmer Fonts">
+                          <option value="KhmerOSBattambang">KhmerOS Battambang</option>
+                          <option value="KhmerOS">KhmerOS (Regular)</option>
+                          <option value="KhmerOSMuol">KhmerOS Muol (Heading)</option>
+                          <option value="KhmerOSMuolLight">KhmerOS Muol Light</option>
+                          <option value="KhmerOSMuolPali">KhmerOS Muol Pali</option>
+                          <option value="KhmerOSSiemreap">KhmerOS Siemreap</option>
+                          <option value="KhmerOSBokor">KhmerOS Bokor</option>
+                          <option value="KhmerOSContent">KhmerOS Content</option>
+                          <option value="KhmerOSFasthand">KhmerOS Fasthand</option>
+                          <option value="KhmerOSFreehand">KhmerOS Freehand</option>
+                          <option value="KhmerOSMetalChrieng">KhmerOS Metal Chrieng</option>
+                          <option value="KhmerOSSys">KhmerOS Sys</option>
+                          <option value="Noto Sans Khmer">Noto Sans Khmer</option>
+                          <option value="Noto Serif Khmer">Noto Serif Khmer</option>
+                        </optgroup>
+                        <optgroup label="Standard Latin Fonts">
+                          <option value="helv">Helvetica / Arial</option>
+                          <option value="times-roman">Times Roman</option>
+                          <option value="courier">Courier</option>
+                        </optgroup>
+                      </select>
+                      <select
+                        aria-label="Font size"
+                        value={String(Math.round(editingFontSize))}
+                        onChange={e => {
+                          const nextSize = Number(e.target.value) || 12;
+                          setEditingFontSize(nextSize);
+                          if (nativeEdits[selectedSpan.id]) {
+                            commitSpanEdit(selectedSpan, editingText, { font_size: nextSize });
+                          }
+                        }}
                       >
-                        +
-                      </button>
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginLeft: 2 }}>pt</span>
+                        {![8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72].includes(Math.round(editingFontSize)) && (
+                          <option value={String(Math.round(editingFontSize))}>{Math.round(editingFontSize)}</option>
+                        )}
+                        {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72].map(sz => (
+                          <option key={sz} value={String(sz)}>{sz}</option>
+                        ))}
+                      </select>
                     </div>
-                  </div>
 
-                  <div className="prop-row">
-                    <span className="prop-label">Color</span>
-                    <div className="color-swatches-row">
+                    <div className="text-styles-icon-row">
+                      <button
+                        type="button"
+                        className={`style-toggle-btn ${editingBold ? 'active' : ''}`}
+                        title="Bold"
+                        aria-label="Bold"
+                        aria-pressed={editingBold}
+                        onClick={() => {
+                          const next = !editingBold;
+                          setEditingBold(next);
+                          if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { bold: next });
+                        }}
+                      >
+                        <Bold size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`style-toggle-btn ${editingItalic ? 'active' : ''}`}
+                        title="Italic"
+                        aria-label="Italic"
+                        aria-pressed={editingItalic}
+                        onClick={() => {
+                          const next = !editingItalic;
+                          setEditingItalic(next);
+                          if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { italic: next });
+                        }}
+                      >
+                        <Italic size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`style-toggle-btn ${editingUnderline ? 'active' : ''}`}
+                        title="Underline"
+                        aria-label="Underline"
+                        aria-pressed={editingUnderline}
+                        onClick={() => {
+                          const next = !editingUnderline;
+                          setEditingUnderline(next);
+                          if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { underline: next });
+                        }}
+                      >
+                        <Underline size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`style-toggle-btn ${editingStrike ? 'active' : ''}`}
+                        title="Strikethrough"
+                        aria-label="Strikethrough"
+                        aria-pressed={editingStrike}
+                        onClick={() => {
+                          const next = !editingStrike;
+                          setEditingStrike(next);
+                          if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { strikethrough: next });
+                        }}
+                      >
+                        <Strikethrough size={15} />
+                      </button>
                       <input
                         type="color"
                         className="color-picker-input"
+                        aria-label="Text color"
+                        title="Text color"
                         value={editingColor}
-                        onChange={e => setEditingColor(e.target.value)}
+                        onChange={e => {
+                          const c = e.target.value;
+                          setEditingColor(c);
+                          if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { color: c });
+                        }}
                       />
-                      {PRESET_COLORS.map(c => (
-                        <button
-                          key={c.value}
-                          type="button"
-                          className={`swatch-circle ${editingColor === c.value ? 'active' : ''}`}
-                          style={{ backgroundColor: c.value }}
-                          title={c.label}
-                          onClick={() => setEditingColor(c.value)}
-                        />
-                      ))}
                     </div>
+
+                    <div className="text-styles-icon-row">
+                      <button type="button" className={`style-toggle-btn ${editingAlign === 'left' ? 'active' : ''}`} title="Align Left" aria-label="Align Left" onClick={() => { setEditingAlign('left'); if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { align: 'left' }); }}><AlignLeft size={15} /></button>
+                      <button type="button" className={`style-toggle-btn ${editingAlign === 'center' ? 'active' : ''}`} title="Align Center" aria-label="Align Center" onClick={() => { setEditingAlign('center'); if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { align: 'center' }); }}><AlignCenter size={15} /></button>
+                      <button type="button" className={`style-toggle-btn ${editingAlign === 'right' ? 'active' : ''}`} title="Align Right" aria-label="Align Right" onClick={() => { setEditingAlign('right'); if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { align: 'right' }); }}><AlignRight size={15} /></button>
+                      <button type="button" className={`style-toggle-btn ${editingAlign === 'justify' ? 'active' : ''}`} title="Justify" aria-label="Justify" onClick={() => { setEditingAlign('justify'); if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { align: 'justify' }); }}><AlignJustify size={15} /></button>
+                    </div>
+
+                    <div className="text-styles-icon-row">
+                      <button
+                        type="button"
+                        className={`style-toggle-btn ${showSpanLinkInput || editingLinkUrl ? 'active' : ''}`}
+                        title="Add hyperlink"
+                        aria-label="Add hyperlink"
+                        onClick={() => setShowSpanLinkInput(v => !v)}
+                      >
+                        <Link2 size={15} />
+                      </button>
+                      <div className="color-swatches-row" style={{ flex: 1 }}>
+                        {PRESET_COLORS.slice(0, 5).map(c => (
+                          <button
+                            key={c.value}
+                            type="button"
+                            className={`swatch-circle ${editingColor === c.value ? 'active' : ''}`}
+                            style={{ backgroundColor: c.value }}
+                            title={c.label}
+                            onClick={() => {
+                              setEditingColor(c.value);
+                              if (nativeEdits[selectedSpan.id]) commitSpanEdit(selectedSpan, editingText, { color: c.value });
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="prop-field" style={{ marginTop: 2 }}>
+                      <span>Line height ({editingLineHeight.toFixed(2)})</span>
+                      <input
+                        type="number"
+                        min={1.0}
+                        max={2.4}
+                        step={0.05}
+                        value={editingLineHeight}
+                        onChange={e => {
+                          const lh = Math.max(1.0, Math.min(2.4, Number(e.target.value) || 1.28));
+                          setEditingLineHeight(lh);
+                        }}
+                      />
+                    </label>
+
+                    {showSpanLinkInput && (
+                      <label className="prop-field" style={{ marginTop: 4 }}>
+                        <span>Link URL</span>
+                        <input
+                          type="url"
+                          placeholder="https://example.com"
+                          value={editingLinkUrl}
+                          onChange={e => setEditingLinkUrl(e.target.value)}
+                        />
+                      </label>
+                    )}
                   </div>
 
                   <div className="tool-panel-actions" style={{ marginTop: 12 }}>
@@ -1684,10 +2676,74 @@ export default function PdfEditor() {
                 </div>
               )}
 
-              {tool === 'edit-text' && !selectedSpan && (
+              {tool === 'edit-text' && selectedNativeImg && !selectedSpan && (() => {
+                const imgEdit = nativeImageEdits[selectedNativeImg.id];
+                const bbox = imgEdit?.target_bbox || selectedNativeImg.bbox;
+                const wPt = Math.round(bbox[2] - bbox[0]);
+                const hPt = Math.round(bbox[3] - bbox[1]);
+                return (
+                  <div className="native-inspector-panel">
+                    <div className="field">
+                      <label>Embedded PDF Image</label>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
+                        <div>X: <strong>{Math.round(bbox[0])} pt</strong></div>
+                        <div>Y: <strong>{Math.round(bbox[1])} pt</strong></div>
+                        <div>Width: <strong>{wPt} pt</strong></div>
+                        <div>Height: <strong>{hPt} pt</strong></div>
+                      </div>
+                    </div>
+                    <div className="props-actions" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        className="button primary small"
+                        onClick={() => replaceNativeImgInputRef.current?.click()}
+                      >
+                        <ImageIcon size={14} /> Replace Image
+                      </button>
+                      <button
+                        type="button"
+                        className="button danger small"
+                        onClick={() => {
+                          setNativeImageEdits(prev => ({
+                            ...prev,
+                            [selectedNativeImg.id]: {
+                              kind: 'image',
+                              id: selectedNativeImg.id,
+                              xref: selectedNativeImg.xref,
+                              page: selectedNativeImg.page,
+                              bbox: selectedNativeImg.bbox,
+                              action: 'delete',
+                            },
+                          }));
+                          setSelectedNativeImg(null);
+                        }}
+                      >
+                        <Trash2 size={14} /> Delete Image
+                      </button>
+                      {imgEdit && (
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          onClick={() => {
+                            setNativeImageEdits(prev => {
+                              const next = { ...prev };
+                              delete next[selectedNativeImg.id];
+                              return next;
+                            });
+                          }}
+                        >
+                          Revert Image Changes
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {tool === 'edit-text' && !selectedSpan && !selectedNativeImg && (
                 <div className="inspector-empty-state">
                   <PenTool size={24} strokeWidth={1.5} className="muted" />
-                  <p>Click any existing text on the PDF to select and edit it. Double-click or press Enter to edit directly in-place.</p>
+                  <p>Click any text paragraph or embedded image on the PDF to edit, move, or resize it directly in place.</p>
                   {Object.keys(nativeEdits).length > 0 && (
                     <div style={{ width: '100%', marginTop: 10, textAlign: 'left' }}>
                       <strong style={{ fontSize: 12 }}>Staged text edits ({Object.keys(nativeEdits).length}):</strong>
@@ -1696,6 +2752,29 @@ export default function PdfEditor() {
                           <li key={ed.spanId} style={{ fontSize: 12 }}>
                             <span>&ldquo;{ed.original_text}&rdquo; &rarr; <strong>&ldquo;{ed.new_text}&rdquo;</strong></span>
                             <button className="text-link" style={{ fontSize: 11, color: 'var(--rust)' }} onClick={() => revertSpanEdit(ed.spanId)}>Revert</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {Object.keys(nativeImageEdits).length > 0 && (
+                    <div style={{ width: '100%', marginTop: 10, textAlign: 'left' }}>
+                      <strong style={{ fontSize: 12 }}>Staged image edits ({Object.keys(nativeImageEdits).length}):</strong>
+                      <ul className="native-list" style={{ marginTop: 4 }}>
+                        {Object.values(nativeImageEdits).map(ed => (
+                          <li key={ed.id} style={{ fontSize: 12 }}>
+                            <span>Image #{ed.xref} ({ed.action})</span>
+                            <button
+                              className="text-link"
+                              style={{ fontSize: 11, color: 'var(--rust)' }}
+                              onClick={() => setNativeImageEdits(prev => {
+                                const next = { ...prev };
+                                delete next[ed.id];
+                                return next;
+                              })}
+                            >
+                              Revert
+                            </button>
                           </li>
                         ))}
                       </ul>
@@ -1808,54 +2887,110 @@ export default function PdfEditor() {
                   )}
 
                   {primarySelected.kind === 'text' && (
-                    <>
-                      <label className="prop-field">
-                        <span>Font family</span>
-                        <select value={primarySelected.fontFamily || 'Helvetica'} onChange={e => updateSelected({ fontFamily: e.target.value as FontFamilyOption })}>
-                          <option value="Helvetica">Helvetica (Sans-Serif)</option>
+                    <div className="text-styles-section">
+                      <span className="text-styles-heading">Text Styles</span>
+                      <div className="text-styles-font-row">
+                        <select aria-label="Font family" value={primarySelected.fontFamily || 'Helvetica'} onChange={e => updateSelected({ fontFamily: e.target.value as FontFamilyOption })}>
+                          <option value="Helvetica">Helvetica (Sans)</option>
                           <option value="TimesRoman">Times Roman (Serif)</option>
-                          <option value="Courier">Courier (Monospace)</option>
+                          <option value="Courier">Courier (Mono)</option>
                         </select>
-                      </label>
-                      <div className="prop-row">
-                        <span className="prop-label">Font size</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <button
-                            type="button"
-                            className="button quiet small"
-                            style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
-                            onClick={() => updateSelected({ fontSize: Math.max(8, (primarySelected.fontSize || 14) - 1) })}
-                            title="Decrease font size"
-                          >
-                            -
-                          </button>
+                        <select
+                          aria-label="Font size"
+                          value={String(Math.round(primarySelected.fontSize || 14))}
+                          onChange={e => updateSelected({ fontSize: Number(e.target.value) || 14 })}
+                        >
+                          {![8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72].includes(Math.round(primarySelected.fontSize || 14)) && (
+                            <option value={String(Math.round(primarySelected.fontSize || 14))}>{Math.round(primarySelected.fontSize || 14)}</option>
+                          )}
+                          {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72].map(sz => (
+                            <option key={sz} value={String(sz)}>{sz}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="text-styles-icon-row">
+                        <button type="button" className={`style-toggle-btn ${primarySelected.bold ? 'active' : ''}`} onClick={() => updateSelected({ bold: !primarySelected.bold })} title="Bold" aria-label="Bold"><Bold size={15} /></button>
+                        <button type="button" className={`style-toggle-btn ${primarySelected.italic ? 'active' : ''}`} onClick={() => updateSelected({ italic: !primarySelected.italic })} title="Italic" aria-label="Italic"><Italic size={15} /></button>
+                        <button type="button" className={`style-toggle-btn ${primarySelected.underline ? 'active' : ''}`} onClick={() => updateSelected({ underline: !primarySelected.underline })} title="Underline" aria-label="Underline"><Underline size={15} /></button>
+                        <button type="button" className={`style-toggle-btn ${primarySelected.strikethrough ? 'active' : ''}`} onClick={() => updateSelected({ strikethrough: !primarySelected.strikethrough })} title="Strikethrough" aria-label="Strikethrough"><Strikethrough size={15} /></button>
+                        <input type="color" className="color-picker-input" value={primarySelected.color} onChange={e => updateSelected({ color: e.target.value })} title="Text color" aria-label="Text color" />
+                      </div>
+                      <div className="text-styles-icon-row">
+                        <button type="button" className={`style-toggle-btn ${primarySelected.align === 'left' || !primarySelected.align ? 'active' : ''}`} onClick={() => updateSelected({ align: 'left' })} title="Align Left" aria-label="Align Left"><AlignLeft size={15} /></button>
+                        <button type="button" className={`style-toggle-btn ${primarySelected.align === 'center' ? 'active' : ''}`} onClick={() => updateSelected({ align: 'center' })} title="Align Center" aria-label="Align Center"><AlignCenter size={15} /></button>
+                        <button type="button" className={`style-toggle-btn ${primarySelected.align === 'right' ? 'active' : ''}`} onClick={() => updateSelected({ align: 'right' })} title="Align Right" aria-label="Align Right"><AlignRight size={15} /></button>
+                        <button type="button" className={`style-toggle-btn ${primarySelected.align === 'justify' ? 'active' : ''}`} onClick={() => updateSelected({ align: 'justify' })} title="Justify" aria-label="Justify"><AlignJustify size={15} /></button>
+                      </div>
+                      <div className="text-styles-icon-row">
+                        <button type="button" className={`style-toggle-btn ${showObjLinkInput || primarySelected.linkUrl ? 'active' : ''}`} onClick={() => setShowObjLinkInput(v => !v)} title="Add hyperlink" aria-label="Add hyperlink"><Link2 size={15} /></button>
+                      </div>
+                      {(showObjLinkInput || primarySelected.linkUrl) && (
+                        <label className="prop-field">
+                          <span>Link URL</span>
+                          <input type="url" placeholder="https://example.com" value={primarySelected.linkUrl || ''} onChange={e => updateSelected({ linkUrl: e.target.value })} />
+                        </label>
+                      )}
+                      <div className="prop-grid-2">
+                        <label className="prop-field">
+                          <span>Line spacing</span>
+                          <input type="number" min={0.9} max={3} step={0.05} value={primarySelected.lineHeight ?? 1.25} onChange={e => updateSelected({ lineHeight: Number(e.target.value) })} />
+                        </label>
+                        <label className="prop-field">
+                          <span>Char spacing</span>
+                          <input type="number" min={-2} max={12} step={0.5} value={primarySelected.letterSpacing ?? 0} onChange={e => updateSelected({ letterSpacing: Number(e.target.value) })} />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {(primarySelected.kind === 'image' || primarySelected.kind === 'signature') && (
+                    <>
+                      <div className="prop-grid-2">
+                        <label className="prop-field">
+                          <span>Width (pt)</span>
                           <input
                             type="number"
-                            min={8}
-                            max={72}
-                            value={primarySelected.fontSize || 14}
-                            onChange={e => updateSelected({ fontSize: Number(e.target.value) })}
-                            style={{ width: 50, textAlign: 'center', height: 26, padding: '2px 4px' }}
+                            min={16}
+                            value={Math.round(primarySelected.width)}
+                            onChange={e => {
+                              const nextW = Math.max(16, Number(e.target.value) || 16);
+                              if (primarySelected.lockAspectRatio !== false && primarySelected.width > 0) {
+                                const ratio = primarySelected.height / primarySelected.width;
+                                updateSelected({ width: nextW, height: Math.round(nextW * ratio) });
+                              } else {
+                                updateSelected({ width: nextW });
+                              }
+                            }}
                           />
-                          <button
-                            type="button"
-                            className="button quiet small"
-                            style={{ padding: '2px 8px', height: 26, minWidth: 26 }}
-                            onClick={() => updateSelected({ fontSize: Math.min(72, (primarySelected.fontSize || 14) + 1) })}
-                            title="Increase font size"
-                          >
-                            +
-                          </button>
-                          <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginLeft: 2 }}>pt</span>
-                        </div>
+                        </label>
+                        <label className="prop-field">
+                          <span>Height (pt)</span>
+                          <input
+                            type="number"
+                            min={12}
+                            value={Math.round(primarySelected.height)}
+                            onChange={e => {
+                              const nextH = Math.max(12, Number(e.target.value) || 12);
+                              if (primarySelected.lockAspectRatio !== false && primarySelected.height > 0) {
+                                const ratio = primarySelected.width / primarySelected.height;
+                                updateSelected({ height: nextH, width: Math.round(nextH * ratio) });
+                              } else {
+                                updateSelected({ height: nextH });
+                              }
+                            }}
+                          />
+                        </label>
                       </div>
                       <div className="prop-row">
-                        <span className="prop-label">Alignment</span>
-                        <div className="document-actions">
-                          <button type="button" className={`icon-button ${primarySelected.align === 'left' ? 'tool-active' : ''}`} onClick={() => updateSelected({ align: 'left' })} title="Left"><AlignLeft size={14} /></button>
-                          <button type="button" className={`icon-button ${primarySelected.align === 'center' ? 'tool-active' : ''}`} onClick={() => updateSelected({ align: 'center' })} title="Center"><AlignCenter size={14} /></button>
-                          <button type="button" className={`icon-button ${primarySelected.align === 'right' ? 'tool-active' : ''}`} onClick={() => updateSelected({ align: 'right' })} title="Right"><AlignRight size={14} /></button>
-                        </div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={primarySelected.lockAspectRatio !== false} onChange={e => updateSelected({ lockAspectRatio: e.target.checked })} />
+                          <Link2 size={13} /> Lock aspect ratio
+                        </label>
+                        {primarySelected.kind === 'image' && (
+                          <button type="button" className="button quiet small" onClick={() => replaceImageInputRef.current?.click()}>
+                            Replace
+                          </button>
+                        )}
                       </div>
                     </>
                   )}
@@ -1902,10 +3037,27 @@ export default function PdfEditor() {
                     </>
                   )}
 
-                  <label className="prop-field">
-                    <span>Opacity ({Math.round((primarySelected.opacity ?? 1) * 100)}%)</span>
-                    <input type="range" min={0.1} max={1} step={0.05} value={primarySelected.opacity ?? 1} onChange={e => updateSelected({ opacity: Number(e.target.value) })} />
-                  </label>
+                  <div className="prop-grid-2">
+                    <label className="prop-field">
+                      <span>X (pt)</span>
+                      <input type="number" value={Math.round(primarySelected.x)} onChange={e => updateSelected({ x: Math.max(0, Number(e.target.value) || 0) })} />
+                    </label>
+                    <label className="prop-field">
+                      <span>Y (pt)</span>
+                      <input type="number" value={Math.round(primarySelected.y)} onChange={e => updateSelected({ y: Math.max(0, Number(e.target.value) || 0) })} />
+                    </label>
+                  </div>
+
+                  <div className="prop-grid-2">
+                    <label className="prop-field">
+                      <span>Rotation ({primarySelected.rotation}°)</span>
+                      <input type="range" min={-180} max={180} step={5} value={primarySelected.rotation} onChange={e => updateSelected({ rotation: Number(e.target.value) })} />
+                    </label>
+                    <label className="prop-field">
+                      <span>Opacity ({Math.round((primarySelected.opacity ?? 1) * 100)}%)</span>
+                      <input type="range" min={0.1} max={1} step={0.05} value={primarySelected.opacity ?? 1} onChange={e => updateSelected({ opacity: Number(e.target.value) })} />
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -1969,8 +3121,114 @@ export default function PdfEditor() {
               </details>
             </aside>
           </div>
+
+          {/* Desktop Bottom Status Bar */}
+          <footer className="editor-bottom-statusbar">
+            <div className="statusbar-group">
+              <button type="button" className="icon-button small" title="Previous page" aria-label="Previous page" disabled={page <= 1} onClick={() => goToPage(page - (viewMode === 'two-page' ? 2 : 1))}>
+                <ChevronLeft size={14} />
+              </button>
+              <span>{t('editor.page')} <strong>{page}</strong> {t('nav.of')} {data.page_count}</span>
+              <button type="button" className="icon-button small" title="Next page" aria-label="Next page" disabled={page >= data.page_count} onClick={() => goToPage(page + (viewMode === 'two-page' ? 2 : 1))}>
+                <ChevronRight size={14} />
+              </button>
+              <div className="toolbar-divider" />
+              <button type="button" className={`icon-button small ${viewMode === 'continuous' ? 'tool-active' : ''}`} title={t('editor.continuous')} onClick={() => setViewMode('continuous')}><ScrollText size={13} /></button>
+              <button type="button" className={`icon-button small ${viewMode === 'single' ? 'tool-active' : ''}`} title={t('editor.singlePage')} onClick={() => setViewMode('single')}><Square size={12} /></button>
+              <button type="button" className={`icon-button small ${viewMode === 'two-page' ? 'tool-active' : ''}`} title={t('editor.twoPage')} onClick={() => setViewMode('two-page')}><Columns2 size={13} /></button>
+            </div>
+
+            <div className="statusbar-group">
+              <button type="button" className="icon-button small" aria-label="Zoom out" onClick={() => setZoom(Math.max(0.25, scale - 0.15))}>
+                <Minus size={13} />
+              </button>
+              <select
+                className="zoom-select compact"
+                aria-label="Select zoom level"
+                value={typeof zoom === 'number' ? (Math.abs(zoom - 1) < 0.01 ? '100%' : `${Math.round(zoom * 100)}%`) : zoom}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (val === 'width' || val === 'page') setZoom(val);
+                  else setZoom(parseFloat(val) / 100);
+                }}
+              >
+                <option value="width">{t('editor.fitWidth')}</option>
+                <option value="page">{t('editor.fitPage')}</option>
+                <option value="50%">50%</option>
+                <option value="75%">75%</option>
+                <option value="100%">{t('editor.actualSize')}</option>
+                <option value="125%">125%</option>
+                <option value="150%">150%</option>
+                <option value="200%">200%</option>
+              </select>
+              <button type="button" className="icon-button small" aria-label="Zoom in" onClick={() => setZoom(Math.min(2.5, scale + 0.15))}>
+                <Plus size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-button small mobile-props-toggle"
+                title={t('editor.properties')}
+                aria-label={t('editor.properties')}
+                onClick={() => setMobilePropsOpen(v => !v)}
+              >
+                <SlidersHorizontal size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-button small"
+                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                aria-label="Toggle fullscreen"
+                onClick={() => void toggleFullscreen()}
+              >
+                {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </button>
+            </div>
+          </footer>
+
+          {/* Right-Click Context Menu */}
+          {contextMenu && (
+            <div
+              className="editor-context-menu"
+              style={{ left: Math.min(contextMenu.x, window.innerWidth - 190), top: Math.min(contextMenu.y, window.innerHeight - 220) }}
+              role="menu"
+              onClick={e => e.stopPropagation()}
+            >
+              {selectedIds.size > 0 ? (
+                <>
+                  <button type="button" role="menuitem" onClick={() => { copySelected(); setContextMenu(null); }}><Copy size={13} /> Copy (Ctrl+C)</button>
+                  <button type="button" role="menuitem" onClick={() => { cutSelected(); setContextMenu(null); }}><Scissors size={13} /> Cut (Ctrl+X)</button>
+                  <button type="button" role="menuitem" onClick={() => { const d = duplicateEditorObjects(objects, selectedIds); pushObjects(d.next); setSelectedIds(new Set(d.newIds)); setContextMenu(null); }}><Copy size={13} /> Duplicate (Ctrl+D)</button>
+                  <button type="button" role="menuitem" onClick={() => { pushObjects(reorderZIndex(objects, selectedIds, 'bringForward')); setContextMenu(null); }}><ArrowUp size={13} /> Bring Forward</button>
+                  <button type="button" role="menuitem" onClick={() => { pushObjects(reorderZIndex(objects, selectedIds, 'sendBackward')); setContextMenu(null); }}><ArrowDown size={13} /> Send Backward</button>
+                  <div className="context-menu-divider" />
+                  <button type="button" role="menuitem" className="danger-item" onClick={() => { deleteSelected(); setContextMenu(null); }}><Trash2 size={13} /> Delete</button>
+                </>
+              ) : (
+                <>
+                  {clipboard.length > 0 && (
+                    <button type="button" role="menuitem" onClick={() => { pasteClipboard(); setContextMenu(null); }}><Clipboard size={13} /> Paste (Ctrl+V)</button>
+                  )}
+                  <button type="button" role="menuitem" onClick={() => { addObjectOnPage(contextMenu.pageIndex, 72, 100, 'text'); setContextMenu(null); }}><Type size={13} /> Add Text Here</button>
+                  <button type="button" role="menuitem" onClick={() => { addObjectOnPage(contextMenu.pageIndex, 72, 100, 'note'); setContextMenu(null); }}><StickyNote size={13} /> Add Sticky Note</button>
+                  <button type="button" role="menuitem" onClick={() => { setShowSigModal(true); setContextMenu(null); }}><Signature size={13} /> Place Signature</button>
+                </>
+              )}
+            </div>
+          )}
         </>
       )}
+
+      <input
+        ref={replaceNativeImgInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style={{ display: 'none' }}
+        onChange={e => {
+          const f = e.target.files?.[0];
+          if (f) handleReplaceNativeImage(f);
+          e.target.value = '';
+        }}
+      />
 
       {showSigModal && (
         <SignaturePadModal

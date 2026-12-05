@@ -1,6 +1,7 @@
 import { Check, Download, Minimize2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { SourcePdfPicker, type SelectedPdfSource } from '../../components/SourcePdfPicker';
 import { fileSize } from '../../services/format';
 import { toolsApi, type ToolBinaryResult } from '../../services/toolsApi';
@@ -263,6 +264,7 @@ export function CompressWorkspace() {
               <Download size={16} /> Download Compressed PDF
             </button>
           </div>
+          <ContinueToToolBar blob={output.blob} filename={output.filename} excludeTool="compress" />
         </div>
       )}
     </div>

@@ -10,6 +10,7 @@ import { Brand } from '../components/Brand';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { TopNav } from '../components/TopNav';
 import { Dashboard } from '../features/dashboard/Dashboard';
+import { useI18n } from '../i18n/I18nContext';
 import { api } from '../services/api';
 import { fileSize } from '../services/format';
 import type { SessionInfo } from '../types/files';
@@ -95,6 +96,7 @@ function Settings({ session }: { session: SessionInfo }) {
 }
 
 function Shell({ session, children }: { session?: SessionInfo; children: React.ReactNode }) {
+  const { t } = useI18n();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const location = useLocation();
   const filesQuery = useQuery({ queryKey: ['files'], queryFn: api.files });
@@ -209,13 +211,13 @@ function Shell({ session, children }: { session?: SessionInfo; children: React.R
         <div className="sidebar-bottom">
           <div className="sidebar-storage-card">
             <div className="storage-card-header">
-              <Folder size={16} className="storage-icon" aria-hidden="true" />
-              <span className="storage-title">Session Storage</span>
+              <Folder size={15} className="storage-icon" aria-hidden="true" />
+              <span className="storage-title">{t('nav.sessionStorage')}</span>
             </div>
             <div
               className="storage-meter-track"
               role="progressbar"
-              aria-label="Session storage used"
+              aria-label={t('nav.sessionStorage')}
               aria-valuenow={usedPct}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -226,20 +228,28 @@ function Shell({ session, children }: { session?: SessionInfo; children: React.R
               />
             </div>
             <div className="storage-meta-text">
-              {fileSize(usedBytes)} of {fileSize(quotaBytes)} · {files.length} {files.length === 1 ? 'file' : 'files'}
+              {fileSize(usedBytes)} {t('nav.of')} {fileSize(quotaBytes)} · {files.length} {files.length === 1 ? t('nav.file') : t('nav.files')}
             </div>
           </div>
 
           <NavLink to="/settings" className={({ isActive }) => `settings-link ${isActive ? 'active' : ''}`}>
-            <Settings2 size={18} aria-hidden="true" />
-            <span>Settings</span>
+            <Settings2 size={17} aria-hidden="true" />
+            <span>{t('nav.settings')}</span>
           </NavLink>
         </div>
       </aside>
 
       <div className="main-viewport">
         <TopNav onOpenMobileNav={() => setMobileNavOpen(true)} />
-        {children}
+        <div className="main-content-grow">{children}</div>
+        <footer className="app-footer">
+          <span>Docera · {t('home.footerPrivacy')}</span>
+          {session && (
+            <span>
+              {t('home.footerRetention')}: {Math.round(session.retention_seconds / 3600)}h · Max {fileSize(session.max_upload_bytes)}
+            </span>
+          )}
+        </footer>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { SourcePdfPicker, type SelectedPdfSource } from '../../components/SourcePdfPicker';
 import { fileUrl } from '../../services/api';
 import { fileSize } from '../../services/format';
@@ -433,32 +434,37 @@ export function CustomizeWorkspace() {
 
         {/* Result Output Bar */}
         {result && (
-          <div
-            className="tool-output-bar"
-            style={{
-              marginTop: 20,
-              padding: '14px 18px',
-              borderRadius: 8,
-              background: 'var(--brand-light)',
-              border: '1px solid var(--brand-primary)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div>
-              <strong style={{ color: 'var(--brand-dark)' }}>{result.name}</strong>
-              <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
-                {fileSize(result.bytes.byteLength)}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="button primary small"
-              onClick={() => triggerDownload(result.bytes, result.name)}
+          <div style={{ marginTop: 20 }}>
+            <div
+              className="tool-output-bar"
+              style={{
+                padding: '14px 18px',
+                borderRadius: 8,
+                background: 'var(--brand-light)',
+                border: '1px solid var(--brand-primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
             >
-              <Download size={15} /> Download PDF
-            </button>
+              <div>
+                <strong style={{ color: 'var(--brand-dark)' }}>{result.name}</strong>
+                <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  {fileSize(result.bytes.byteLength)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="button primary small"
+                onClick={() => triggerDownload(result.bytes, result.name)}
+              >
+                <Download size={15} /> Download PDF
+              </button>
+            </div>
+            <ContinueToToolBar
+              blob={new Blob([result.bytes.slice()], { type: 'application/pdf' })}
+              filename={result.name}
+            />
           </div>
         )}
       </section>

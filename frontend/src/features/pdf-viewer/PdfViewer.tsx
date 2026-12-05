@@ -1,19 +1,31 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Download, Info, Maximize,
-  Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Printer, RotateCw, Search, X,
+  ArrowLeft, BookMarked, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download,
+  FileText, Info, Maximize, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen,
+  PenLine, Plus, Printer, RotateCw, ScrollText, Search, Square, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { useI18n } from '../../i18n/I18nContext';
 import { api, fileUrl } from '../../services/api';
 import { expiryLabel, fileSize } from '../../services/format';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { PageCanvas } from './PageCanvas';
 import { fitScale, formatPdfLoadError, loadPdf, pageDimensions } from './pdf';
 
+type ViewMode = 'continuous' | 'single' | 'two-page';
+type ReaderSidebarTab = 'pages' | 'outline' | 'search';
+
+interface OutlineItem {
+  title: string;
+  pageNumber: number | null;
+  items: OutlineItem[];
+}
+
 export default function PdfViewer() {
   const { id = '' } = useParams();
+  const { t } = useI18n();
   const fileQuery = useQuery({ queryKey: ['file', id], queryFn: () => api.file(id) });
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
@@ -21,9 +33,12 @@ export default function PdfViewer() {
   const [page, setPage] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [zoom, setZoom] = useState<number | 'width' | 'page'>('width');
+  const [viewMode, setViewMode] = useState<ViewMode>('continuous');
+  const [sidebarTab, setSidebarTab] = useState<ReaderSidebarTab>('pages');
   const [panel, setPanel] = useState(() => window.innerWidth > 760);
   const [showInfo, setShowInfo] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [search, setSearch] = useState('');
   const [matches, setMatches] = useState<number[]>([]);
   const [searchMessage, setSearchMessage] = useState('');
@@ -38,9 +53,41 @@ export default function PdfViewer() {
   useEffect(() => {
     if (!validId) return;
     let disposed = false;
-    setPdf(null); setLoadError(null);
+    setPdf(null); setLoadError(null); setOutline([]);
     const task = loadPdf(fileUrl(validId));
-    void task.promise.then(value => { if (!disposed) setPdf(value); }).catch(err => {
+    void task.promise.then(async value => {
+      if (disposed) return;
+      setPdf(value);
+      try {
+        const rawOutline = await value.getOutline();
+        if (disposed || !rawOutline?.length) return;
+        const resolveItems = async (list: typeof rawOutline): Promise<OutlineItem[]> => {
+          const out: OutlineItem[] = [];
+          for (const item of list) {
+            let pageNumber: number | null = null;
+            try {
+              const dest = typeof item.dest === 'string' ? await value.getDestination(item.dest) : item.dest;
+              if (Array.isArray(dest) && dest[0]) {
+                const idx = await value.getPageIndex(dest[0] as Parameters<PDFDocumentProxy['getPageIndex']>[0]);
+                pageNumber = idx + 1;
+              }
+            } catch {
+              pageNumber = null;
+            }
+            out.push({
+              title: item.title || 'Untitled section',
+              pageNumber,
+              items: item.items?.length ? await resolveItems(item.items) : [],
+            });
+          }
+          return out;
+        };
+        const resolved = await resolveItems(rawOutline);
+        if (!disposed) setOutline(resolved);
+      } catch {
+        // ignore outline errors
+      }
+    }).catch(err => {
       if (!disposed) setLoadError(formatPdfLoadError(err));
     });
     return () => { disposed = true; void task.destroy().catch(() => undefined); };
@@ -73,28 +120,70 @@ export default function PdfViewer() {
     const target = Math.max(1, Math.min(data.page_count, Math.round(value)));
     if (!Number.isFinite(target)) return;
     setPage(target);
-    scroll.current?.querySelector(`[data-page="${target}"]`)?.scrollIntoView({ block: 'start' });
-  }, [data]);
+    if (viewMode === 'continuous') {
+      scroll.current?.querySelector(`[data-page="${target}"]`)?.scrollIntoView({ block: 'start' });
+    } else if (scroll.current) {
+      scroll.current.scrollTop = 0;
+    }
+  }, [data, viewMode]);
 
   const currentInfo = data?.pages[page - 1] ?? data?.pages[0];
   const dimensions = currentInfo ? pageDimensions(currentInfo.width, currentInfo.height, rotation) : { width: 612, height: 792 };
-  const scale = typeof zoom === 'number' ? zoom : fitScale(dimensions.width, dimensions.height, viewport.width, viewport.height, zoom);
+  const effectiveViewportW = viewMode === 'two-page' ? Math.max(300, (viewport.width - 36) / 2) : viewport.width;
+  const scale = typeof zoom === 'number' ? zoom : fitScale(dimensions.width, dimensions.height, effectiveViewportW, viewport.height, zoom);
+
+  useEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      const current = typeof zoom === 'number' ? zoom : scale;
+      const factor = Math.exp(-event.deltaY * 0.0025);
+      const next = Math.max(0.2, Math.min(3.5, Number((current * factor).toFixed(3))));
+      setZoom(next);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoom, scale, pdf]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement | null;
       const isInput = element ? ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) || element.isContentEditable : false;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); setPanel(true); searchInput.current?.focus(); return; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setPanel(true);
+        setSidebarTab('search');
+        requestAnimationFrame(() => searchInput.current?.focus());
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && (event.key === '=' || event.key === '+')) {
+        event.preventDefault();
+        setZoom(Math.min(3.5, scale + 0.15));
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === '-') {
+        event.preventDefault();
+        setZoom(Math.max(0.2, scale - 0.15));
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === '0') {
+        event.preventDefault();
+        setZoom(1);
+        return;
+      }
       if (isInput || event.altKey || event.metaKey || event.ctrlKey) return;
-      if (['PageDown', 'ArrowRight'].includes(event.key)) { event.preventDefault(); goTo(page + 1); }
-      if (['PageUp', 'ArrowLeft'].includes(event.key)) { event.preventDefault(); goTo(page - 1); }
+      const step = viewMode === 'two-page' ? 2 : 1;
+      if (['PageDown', 'ArrowRight'].includes(event.key)) { event.preventDefault(); goTo(page + step); }
+      if (['PageUp', 'ArrowLeft'].includes(event.key)) { event.preventDefault(); goTo(page - step); }
       if (event.key === '+' || event.key === '=') setZoom(Math.min(3, scale + 0.1));
       if (event.key === '-') setZoom(Math.max(0.1, scale - 0.1));
       if (event.key.toLowerCase() === 'r') setRotation(value => (value + 90) % 360);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goTo, page, scale]);
+  }, [goTo, page, scale, viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -135,9 +224,38 @@ export default function PdfViewer() {
     }
   }
 
+  const displayedPages = data
+    ? viewMode === 'continuous'
+      ? data.pages
+      : viewMode === 'single'
+      ? data.pages.filter(p => p.index + 1 === page)
+      : data.pages.filter(p => p.index + 1 === page || p.index + 1 === page + 1)
+    : [];
+
+  function renderOutlineNodes(nodes: OutlineItem[], depth = 0) {
+    return (
+      <ul className="outline-tree" style={{ paddingLeft: depth ? 14 : 0 }}>
+        {nodes.map((node, i) => (
+          <li key={`${depth}-${i}-${node.title}`}>
+            <button
+              type="button"
+              className="outline-item-btn"
+              disabled={!node.pageNumber}
+              onClick={() => node.pageNumber && goTo(node.pageNumber)}
+            >
+              <span className="outline-item-title">{node.title}</span>
+              {node.pageNumber && <span className="outline-item-page">{node.pageNumber}</span>}
+            </button>
+            {node.items.length > 0 && renderOutlineNodes(node.items, depth + 1)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return <div ref={viewerRef} className="viewer">
     <header className="viewer-header">
-      <Link to="/" className="icon-button" title="Back to workspace" aria-label="Back to workspace"><ArrowLeft size={20} /></Link>
+      <Link to="/" className="icon-button" title="Back to workspace" aria-label="Back to workspace"><ArrowLeft size={18} /></Link>
       <div className="viewer-title">
         <strong>{data?.filename ?? 'PDF viewer'}</strong>
         <span>{data ? `${data.page_count} ${data.page_count === 1 ? 'page' : 'pages'} · ${fileSize(data.size_bytes)}` : 'Opening document…'}</span>
@@ -156,8 +274,8 @@ export default function PdfViewer() {
           </dl>
         </div>}
       </div>}
-      {data && <Link className="button secondary small" to={`/documents/${data.id}/edit`}><PenLine size={16} aria-hidden="true" /><span>Edit & Annotate</span></Link>}
-      {data && <a className="button primary small" href={fileUrl(data.id)}><Download size={16} aria-hidden="true" /><span>Download original</span></a>}
+      {data && <Link className="button secondary small" to={`/documents/${data.id}/edit`}><PenLine size={15} aria-hidden="true" /><span>{t('nav.editor')}</span></Link>}
+      {data && <a className="button primary small" href={fileUrl(data.id)}><Download size={15} aria-hidden="true" /><span>{t('home.download')}</span></a>}
     </header>
     {fileQuery.isPending && <div className="boot-state" role="status">Checking document access…</div>}
     {fileQuery.error && <div className="viewer-error"><ErrorNotice error={fileQuery.error} onRetry={() => void fileQuery.refetch()} /><Link to="/" className="text-link">Return to workspace</Link></div>}
@@ -165,34 +283,86 @@ export default function PdfViewer() {
     {data && !pdf && !loadError && <div className="boot-state" role="status">Loading PDF pages…</div>}
     {data && pdf && <>
       <div className="viewer-toolbar" role="toolbar" aria-label="Document controls">
-        <button className="icon-button" title="Toggle pages and search" aria-label="Toggle pages and search" aria-expanded={panel} onClick={() => setPanel(value => !value)}>{panel ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}</button>
+        <button className="icon-button" title="Toggle sidebar" aria-label="Toggle pages and search" aria-expanded={panel} onClick={() => setPanel(value => !value)}>{panel ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
         <div className="toolbar-divider" />
-        <button className="icon-button" title="Previous page (Left arrow)" aria-label="Previous page" disabled={page === 1} onClick={() => goTo(page - 1)}><ChevronLeft size={18} /></button>
-        <label className="page-control"><span className="visually-hidden">Page number</span><input ref={pageInput} type="number" defaultValue={page} min={1} max={data.page_count} onBlur={event => { if (event.target.value) goTo(Number(event.target.value)); else event.target.value = String(page); }} onKeyDown={event => { if (event.key === 'Enter') { goTo(Number(event.currentTarget.value)); event.currentTarget.blur(); } }} /><span>of {data.page_count}</span></label>
-        <button className="icon-button" title="Next page (Right arrow)" aria-label="Next page" disabled={page === data.page_count} onClick={() => goTo(page + 1)}><ChevronRight size={18} /></button>
+        <button className={`icon-button ${viewMode === 'continuous' ? 'tool-active' : ''}`} title={t('editor.continuous')} aria-label={t('editor.continuous')} onClick={() => setViewMode('continuous')}><ScrollText size={16} /></button>
+        <button className={`icon-button ${viewMode === 'single' ? 'tool-active' : ''}`} title={t('editor.singlePage')} aria-label={t('editor.singlePage')} onClick={() => setViewMode('single')}><Square size={15} /></button>
+        <button className={`icon-button ${viewMode === 'two-page' ? 'tool-active' : ''}`} title={t('editor.twoPage')} aria-label={t('editor.twoPage')} onClick={() => setViewMode('two-page')}><Columns2 size={16} /></button>
         <div className="toolbar-divider" />
-        <button className="icon-button" aria-label="Zoom out" title="Zoom out (-)" disabled={scale <= 0.1} onClick={() => setZoom(Math.max(0.1, scale - 0.1))}><Minus size={17} /></button>
+        <button className="icon-button" aria-label="Zoom out" title="Zoom out (-)" disabled={scale <= 0.1} onClick={() => setZoom(Math.max(0.1, scale - 0.1))}><Minus size={16} /></button>
         <span className="zoom-value">{Math.round(scale * 100)}%</span>
-        <button className="icon-button" aria-label="Zoom in" title="Zoom in (+)" disabled={scale >= 3} onClick={() => setZoom(Math.min(3, scale + 0.1))}><Plus size={17} /></button>
-        <label className="fit-control"><Maximize size={15} aria-hidden="true" /><span className="visually-hidden">Fit mode</span><select value={typeof zoom === 'number' ? 'custom' : zoom} onChange={event => setZoom(event.target.value as 'width' | 'page')}><option value="width">Fit width</option><option value="page">Fit page</option>{typeof zoom === 'number' && <option value="custom">Custom zoom</option>}</select><ChevronDown size={12} aria-hidden="true" /></label>
-        <button className="icon-button" aria-label="Rotate view clockwise" title="Rotate view (R) — original stays unchanged" onClick={() => setRotation(value => (value + 90) % 360)}><RotateCw size={18} /></button>
-        <button className="icon-button" aria-label="Print document" title="Print" onClick={() => window.print()}><Printer size={17} /></button>
-        <button className="icon-button" aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => void toggleFullscreen()}>{isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button>
-        <span className="view-only-note">View only{rotation ? ` · rotated ${rotation}°` : ''}</span>
+        <button className="icon-button" aria-label="Zoom in" title="Zoom in (+)" disabled={scale >= 3} onClick={() => setZoom(Math.min(3, scale + 0.1))}><Plus size={16} /></button>
+        <label className="fit-control">
+          <Maximize size={14} aria-hidden="true" />
+          <span className="visually-hidden">Fit mode</span>
+          <select
+            value={typeof zoom === 'number' ? (Math.abs(zoom - 1) < 0.01 ? '100' : 'custom') : zoom}
+            onChange={event => {
+              const val = event.target.value;
+              if (val === '100') setZoom(1);
+              else if (val === 'width' || val === 'page') setZoom(val);
+            }}
+          >
+            <option value="width">{t('editor.fitWidth')}</option>
+            <option value="page">{t('editor.fitPage')}</option>
+            <option value="100">{t('editor.actualSize')}</option>
+            {typeof zoom === 'number' && Math.abs(zoom - 1) >= 0.01 && <option value="custom">{Math.round(zoom * 100)}%</option>}
+          </select>
+          <ChevronDown size={12} aria-hidden="true" />
+        </label>
+        <button className="icon-button" aria-label="Rotate view clockwise" title="Rotate view (R) — original stays unchanged" onClick={() => setRotation(value => (value + 90) % 360)}><RotateCw size={16} /></button>
+        <button className="icon-button" aria-label="Print document" title={t('editor.print')} onClick={() => window.print()}><Printer size={16} /></button>
+        <button className="icon-button" aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => void toggleFullscreen()}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+        <span className="view-only-note">Read mode{rotation ? ` · ${rotation}°` : ''}</span>
       </div>
       <div className="viewer-body">
-        <aside className={`page-panel ${panel ? 'is-open' : ''}`} aria-label="Pages and search" hidden={!panel}>
-          <div className="panel-heading"><h2>Document</h2><button className="icon-button mobile-panel-close" aria-label="Close pages panel" onClick={() => setPanel(false)}><X size={17} /></button></div>
-          <label className="document-search"><Search size={16} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} type="search" placeholder="Find in document" aria-label="Find in document" /></label>
-          {search && <div className="search-results"><p role="status">{searchMessage}</p>{matches.length > 0 && <ul>{matches.map(index => <li key={index}><button onClick={() => goTo(index)}>Page {index}<ChevronRight size={14} aria-hidden="true" /></button></li>)}</ul>}</div>}
-          <h3 className="pages-label">Pages <span>{data.page_count}</span></h3>
-          <ol className="thumbnail-list">{data.pages.map(info => <li key={info.index}><button className={`thumbnail-button ${page === info.index + 1 ? 'selected' : ''}`} aria-label={`Go to page ${info.index + 1}`} aria-current={page === info.index + 1 ? 'page' : undefined} onClick={() => goTo(info.index + 1)}><PageCanvas pdf={pdf} info={info} scale={116 / Math.max(info.width, info.height)} rotation={rotation} thumbnail /><span>{info.index + 1}</span></button></li>)}</ol>
+        <aside className={`page-panel ${panel ? 'is-open' : ''}`} aria-label="Pages, outline and search" hidden={!panel}>
+          <div className="panel-heading">
+            <div className="sidebar-mini-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={sidebarTab === 'pages'} className={`sidebar-mini-tab ${sidebarTab === 'pages' ? 'active' : ''}`} onClick={() => setSidebarTab('pages')} title={t('editor.pagesTab')}><FileText size={14} /></button>
+              <button type="button" role="tab" aria-selected={sidebarTab === 'outline'} className={`sidebar-mini-tab ${sidebarTab === 'outline' ? 'active' : ''}`} onClick={() => setSidebarTab('outline')} title={t('editor.outlineTab')}><BookMarked size={14} /></button>
+              <button type="button" role="tab" aria-selected={sidebarTab === 'search'} className={`sidebar-mini-tab ${sidebarTab === 'search' ? 'active' : ''}`} onClick={() => setSidebarTab('search')} title={t('editor.searchTab')}><Search size={14} /></button>
+            </div>
+            <button className="icon-button mobile-panel-close" aria-label="Close pages panel" onClick={() => setPanel(false)}><X size={16} /></button>
+          </div>
+          {sidebarTab === 'search' && (
+            <div className="sidebar-search-pane">
+              <label className="document-search"><Search size={15} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} type="search" placeholder={t('editor.searchPlaceholder')} aria-label="Find in document" /></label>
+              {search && <div className="search-results"><p role="status">{searchMessage}</p>{matches.length > 0 && <ul>{matches.map(index => <li key={index}><button onClick={() => goTo(index)}>Page {index}<ChevronRight size={14} aria-hidden="true" /></button></li>)}</ul>}</div>}
+            </div>
+          )}
+          {sidebarTab === 'outline' && (
+            <div className="sidebar-outline-pane">
+              {outline.length ? renderOutlineNodes(outline) : <p className="sidebar-empty-hint">{t('editor.noOutline')}</p>}
+            </div>
+          )}
+          {sidebarTab === 'pages' && (
+            <>
+              <h3 className="pages-label">{t('editor.pagesTab')} <span>{data.page_count}</span></h3>
+              <ol className="thumbnail-list">{data.pages.map(info => <li key={info.index}><button className={`thumbnail-button ${page === info.index + 1 ? 'selected' : ''}`} aria-label={`Go to page ${info.index + 1}`} aria-current={page === info.index + 1 ? 'page' : undefined} onClick={() => goTo(info.index + 1)}><PageCanvas pdf={pdf} info={info} scale={116 / Math.max(info.width, info.height)} rotation={rotation} thumbnail /><span>{info.index + 1}</span></button></li>)}</ol>
+            </>
+          )}
         </aside>
         <div ref={scroll} className="document-scroll" tabIndex={0} aria-label="PDF document pages">
-          <div className="pages-stack">{data.pages.map(info => <PageCanvas key={info.index} pdf={pdf} info={info} scale={scale} rotation={rotation} search={search} onActive={index => setPage(index + 1)} />)}</div>
+          <div className={`pages-stack ${viewMode === 'two-page' ? 'two-page-spread' : ''}`}>
+            {displayedPages.map(info => (
+              <PageCanvas key={info.index} pdf={pdf} info={info} scale={scale} rotation={rotation} search={search} onActive={index => setPage(index + 1)} />
+            ))}
+          </div>
         </div>
       </div>
-      <footer className="viewer-status"><span>Original preserved · Preview changes are not saved</span><span>← → Pages <span aria-hidden="true">·</span> + − Zoom <span aria-hidden="true">·</span> R Rotate view</span></footer>
+      <footer className="viewer-status">
+        <div className="statusbar-nav">
+          <button className="icon-button small" title="Previous page" aria-label="Previous page" disabled={page <= 1} onClick={() => goTo(page - (viewMode === 'two-page' ? 2 : 1))}><ChevronLeft size={14} /></button>
+          <label className="page-control compact">
+            <span className="visually-hidden">Page number</span>
+            <input ref={pageInput} type="number" defaultValue={page} min={1} max={data.page_count} onBlur={event => { if (event.target.value) goTo(Number(event.target.value)); else event.target.value = String(page); }} onKeyDown={event => { if (event.key === 'Enter') { goTo(Number(event.currentTarget.value)); event.currentTarget.blur(); } }} />
+            <span>/ {data.page_count}</span>
+          </label>
+          <button className="icon-button small" title="Next page" aria-label="Next page" disabled={page >= data.page_count} onClick={() => goTo(page + (viewMode === 'two-page' ? 2 : 1))}><ChevronRight size={14} /></button>
+        </div>
+        <span>← → Pages · + − Zoom · Ctrl+F Search · R Rotate</span>
+      </footer>
     </>}
   </div>;
 }

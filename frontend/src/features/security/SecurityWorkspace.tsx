@@ -1,6 +1,7 @@
 import { Check, Download, Eye, EyeOff, Lock, Shield, Unlock, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { SourcePdfPicker, type SelectedPdfSource } from '../../components/SourcePdfPicker';
 import { fileSize } from '../../services/format';
 import { toolsApi, type ToolBinaryResult } from '../../services/toolsApi';
@@ -322,6 +323,7 @@ export function SecurityWorkspace() {
               <Download size={16} /> Download Protected PDF
             </button>
           </div>
+          <ContinueToToolBar blob={output.blob} filename={output.filename} excludeTool="security" />
         </div>
       )}
     </div>

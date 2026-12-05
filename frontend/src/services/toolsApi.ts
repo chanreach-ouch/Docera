@@ -197,22 +197,20 @@ export const toolsApi = {
         page: number;
       }[];
       total_spans: number;
+      images?: {
+        id: string;
+        xref: number;
+        bbox: [number, number, number, number];
+        width: number;
+        height: number;
+        page: number;
+      }[];
     }>('/native/text-spans', f);
   },
 
   nativeApplyEdits: (
     source: { file?: File; fileId?: string },
-    edits: {
-      page: number;
-      bbox: [number, number, number, number];
-      origin: [number, number];
-      original_text: string;
-      new_text: string;
-      font_name?: string;
-      font_size?: number;
-      color?: string;
-      flags?: number;
-    }[],
+    edits: readonly object[],
     signal?: AbortSignal,
   ) => {
     const f = new FormData();

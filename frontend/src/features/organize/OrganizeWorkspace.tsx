@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { api, fileUrl, uploadPdf } from '../../services/api';
 import { fileSize } from '../../services/format';
 import {
@@ -69,12 +70,23 @@ export function OrganizeWorkspace({ initialMode = 'merge' }: { initialMode?: Org
 
   const sessionFiles = useQuery({ queryKey: ['files'], queryFn: api.files });
   const queryClient = useQueryClient();
+  const requestedFileId = params.get('file_id');
+  const autoLoadedFileId = useRef<string | null>(null);
 
   useEffect(() => {
     if (!requested && initialMode) {
       setMode(initialMode);
     }
   }, [initialMode, requested]);
+
+  useEffect(() => {
+    if (!requestedFileId || autoLoadedFileId.current === requestedFileId) return;
+    const match = sessionFiles.data?.files.find(f => f.id === requestedFileId);
+    if (match) {
+      autoLoadedFileId.current = requestedFileId;
+      void addSessionDocToMode(match.id, match.filename);
+    }
+  }, [requestedFileId, sessionFiles.data?.files]);
 
   async function loadPdfBytes(file: File): Promise<LocalPdfFile> {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -465,14 +477,22 @@ export function OrganizeWorkspace({ initialMode = 'merge' }: { initialMode?: Org
           )}
 
           {mergeResult && (
-            <div className="tool-output-bar">
-              <span><strong>{mergeResult.name}</strong> · {mergeResult.pageCount} pages · {fileSize(mergeResult.bytes.byteLength)}</span>
-              <div className="document-actions">
-                <button className="button primary small" onClick={() => triggerDownload(mergeResult.bytes, mergeResult.name)}><Download size={15} /> Download PDF</button>
-                <button className="button secondary small" disabled={busy} onClick={() => void saveToWorkspace(mergeResult.bytes, mergeResult.name)}>Save to workspace</button>
-                {savedDocId && <Link className="text-link" to={`/documents/${savedDocId}`}>Open in viewer</Link>}
+            <>
+              <div className="tool-output-bar">
+                <span><strong>{mergeResult.name}</strong> · {mergeResult.pageCount} pages · {fileSize(mergeResult.bytes.byteLength)}</span>
+                <div className="document-actions">
+                  <button className="button primary small" onClick={() => triggerDownload(mergeResult.bytes, mergeResult.name)}><Download size={15} /> Download PDF</button>
+                  <button className="button secondary small" disabled={busy} onClick={() => void saveToWorkspace(mergeResult.bytes, mergeResult.name)}>Save to workspace</button>
+                  {savedDocId && <Link className="text-link" to={`/documents/${savedDocId}`}>Open in viewer</Link>}
+                </div>
               </div>
-            </div>
+              <ContinueToToolBar
+                blob={new Blob([mergeResult.bytes.slice()], { type: 'application/pdf' })}
+                filename={mergeResult.name}
+                existingFileId={savedDocId}
+                excludeTool="organize"
+              />
+            </>
           )}
         </section>
       )}
@@ -600,14 +620,22 @@ export function OrganizeWorkspace({ initialMode = 'merge' }: { initialMode?: Org
           )}
 
           {orgResult && (
-            <div className="tool-output-bar">
-              <span><strong>{orgResult.name}</strong> · {orgResult.pageCount} pages · {fileSize(orgResult.bytes.byteLength)}</span>
-              <div className="document-actions">
-                <button className="button primary small" onClick={() => triggerDownload(orgResult.bytes, orgResult.name)}><Download size={15} /> Download PDF</button>
-                <button className="button secondary small" disabled={busy} onClick={() => void saveToWorkspace(orgResult.bytes, orgResult.name)}>Save to workspace</button>
-                {savedDocId && <Link className="text-link" to={`/documents/${savedDocId}`}>Open in viewer</Link>}
+            <>
+              <div className="tool-output-bar">
+                <span><strong>{orgResult.name}</strong> · {orgResult.pageCount} pages · {fileSize(orgResult.bytes.byteLength)}</span>
+                <div className="document-actions">
+                  <button className="button primary small" onClick={() => triggerDownload(orgResult.bytes, orgResult.name)}><Download size={15} /> Download PDF</button>
+                  <button className="button secondary small" disabled={busy} onClick={() => void saveToWorkspace(orgResult.bytes, orgResult.name)}>Save to workspace</button>
+                  {savedDocId && <Link className="text-link" to={`/documents/${savedDocId}`}>Open in viewer</Link>}
+                </div>
               </div>
-            </div>
+              <ContinueToToolBar
+                blob={new Blob([orgResult.bytes.slice()], { type: 'application/pdf' })}
+                filename={orgResult.name}
+                existingFileId={savedDocId}
+                excludeTool="organize"
+              />
+            </>
           )}
         </section>
       )}

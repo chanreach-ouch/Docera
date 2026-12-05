@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ContinueToToolBar } from '../../components/ContinueToToolBar';
 import { SourcePdfPicker, type SelectedPdfSource } from '../../components/SourcePdfPicker';
 import { fileUrl } from '../../services/api';
 import { fileSize } from '../../services/format';
@@ -414,9 +415,9 @@ export function FormsSignWorkspace() {
                 gap: 12,
                 padding: '12px 16px',
                 borderRadius: 8,
-                background: '#FEF3C7',
-                border: '1px solid #FDE68A',
-                color: '#92400E',
+                background: 'var(--amber-bg)',
+                border: '1px solid var(--amber-border)',
+                color: 'var(--amber-text)',
                 fontSize: 13,
                 lineHeight: 1.5,
               }}
@@ -1093,6 +1094,9 @@ export function FormsSignWorkspace() {
               <Download size={15} /> Download PDF
             </button>
           </div>
+        )}
+        {binaryOut && (
+          <ContinueToToolBar blob={binaryOut.blob} filename={binaryOut.filename} excludeTool="sign" />
         )}
       </section>
 
