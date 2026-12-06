@@ -39,6 +39,7 @@ from app.services.pdf.native_edit import (
     replace_native_text,
 )
 from app.services.pdf.ocr import detect_scanned_pages, ocr_capabilities, run_ocr_on_pdf
+from app.services.pdf.maintenance import compare_pdfs, convert_to_pdfa, repair_pdf
 from app.services.pdf.security import (
     clean_metadata_and_sanitize,
     encrypt_pdf,
@@ -51,16 +52,13 @@ tools_router = APIRouter(prefix="/api/v1/tools")
 Owner = Annotated[str, Depends(require_owner)]
 
 
-def _read_source_pdf(
+def _read_raw_source(
     request: Request,
     owner: str,
     file: UploadFile | None,
     file_id: str | None,
-    *,
-    allow_encrypted: bool = False,
-    skip_encryption_check: bool = False,
 ) -> tuple[bytes, str]:
-    """Load PDF bytes either from an uploaded file or an owned workspace document."""
+    """Read raw upload or owned workspace file bytes without strict PDF parsing."""
     if file is not None:
         try:
             raw = file.file.read(request.app.state.settings.max_upload_bytes + 1)
@@ -71,16 +69,29 @@ def _read_source_pdf(
             name = safe_filename(file.filename)
         finally:
             file.file.close()
-    elif file_id:
+        return raw, name
+    if file_id:
         try:
             uid = str(UUID(file_id))
         except ValueError as exc:
             raise AppError("invalid_request", "Invalid workspace document identifier.", 422) from exc
         doc = request.app.state.files.get(uid, owner)
         raw = request.app.state.storage.source(uid).read_bytes()
-        name = doc["filename"]
-    else:
-        raise AppError("invalid_request", "Provide a PDF file or workspace file_id.", 422)
+        return raw, doc["filename"]
+    raise AppError("invalid_request", "Provide a PDF file or workspace file_id.", 422)
+
+
+def _read_source_pdf(
+    request: Request,
+    owner: str,
+    file: UploadFile | None,
+    file_id: str | None,
+    *,
+    allow_encrypted: bool = False,
+    skip_encryption_check: bool = False,
+) -> tuple[bytes, str]:
+    """Load PDF bytes either from an uploaded file or an owned workspace document."""
+    raw, name = _read_raw_source(request, owner, file, file_id)
 
     if not raw[:8].startswith(b"%PDF-"):
         raise AppError("invalid_pdf", "This file does not have a valid PDF header.", 422)
@@ -687,3 +698,46 @@ def tool_batch(
         "application/zip",
         {"operation": operation, "total": len(report_items), "succeeded": succeeded, "failed": failed, "items": report_items},
     )
+
+
+@tools_router.post("/repair")
+def tool_repair_pdf(
+    request: Request,
+    owner: Owner,
+    file_id: Annotated[str | None, Form()] = None,
+    file: UploadFile | None = File(default=None),
+    aggressive_rebuild: Annotated[bool, Form()] = False,
+):
+    raw, name = _read_raw_source(request, owner, file, file_id)
+    res = repair_pdf(raw, aggressive_rebuild=aggressive_rebuild)
+    out_bytes = res.pop("bytes")
+    return _binary_response(out_bytes, f"{_stem(name)}-repaired.pdf", "application/pdf", res)
+
+
+@tools_router.post("/compare")
+def tool_compare_pdfs(
+    request: Request,
+    owner: Owner,
+    file_id_a: Annotated[str | None, Form()] = None,
+    file_id_b: Annotated[str | None, Form()] = None,
+    file_a: UploadFile | None = File(default=None),
+    file_b: UploadFile | None = File(default=None),
+):
+    raw_a, name_a = _read_source_pdf(request, owner, file_a, file_id_a, skip_encryption_check=True)
+    raw_b, name_b = _read_source_pdf(request, owner, file_b, file_id_b, skip_encryption_check=True)
+    return compare_pdfs(raw_a, raw_b, name_a=name_a, name_b=name_b)
+
+
+@tools_router.post("/pdfa")
+def tool_convert_to_pdfa(
+    request: Request,
+    owner: Owner,
+    conformance: Annotated[Literal["pdfa-1b", "pdfa-2b"], Form()] = "pdfa-2b",
+    title: Annotated[str | None, Form()] = None,
+    file_id: Annotated[str | None, Form()] = None,
+    file: UploadFile | None = File(default=None),
+):
+    raw, name = _read_source_pdf(request, owner, file, file_id, skip_encryption_check=True)
+    res = convert_to_pdfa(raw, conformance=conformance, title=title)
+    out_bytes = res.pop("bytes")
+    return _binary_response(out_bytes, f"{_stem(name)}-{conformance}.pdf", "application/pdf", res)

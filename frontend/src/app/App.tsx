@@ -25,6 +25,7 @@ const OcrWorkspace = lazy(() => import('../features/ocr/OcrWorkspace').then(m =>
 const FormsSignWorkspace = lazy(() => import('../features/forms-sign/FormsSignWorkspace').then(m => ({ default: m.FormsSignWorkspace })));
 const SecurityWorkspace = lazy(() => import('../features/security/SecurityWorkspace').then(m => ({ default: m.SecurityWorkspace })));
 const BatchWorkspace = lazy(() => import('../features/batch/BatchWorkspace').then(m => ({ default: m.BatchWorkspace })));
+const MaintenanceWorkspace = lazy(() => import('../features/maintenance/MaintenanceWorkspace').then(m => ({ default: m.MaintenanceWorkspace })));
 const TemplatesView = lazy(() => import('../features/templates/TemplatesView').then(m => ({ default: m.TemplatesView })));
 const NotFoundView = lazy(() => import('../features/not-found/NotFoundView').then(m => ({ default: m.NotFoundView })));
 
@@ -288,6 +289,9 @@ export function App() {
     <Route path="/tools/forms-sign" element={<ToolRoute session={session.data}><FormsSignWorkspace /></ToolRoute>} />
     <Route path="/tools/security" element={<ToolRoute session={session.data}><SecurityWorkspace /></ToolRoute>} />
     <Route path="/tools/batch" element={<ToolRoute session={session.data}><BatchWorkspace /></ToolRoute>} />
+    <Route path="/tools/repair" element={<ToolRoute session={session.data}><MaintenanceWorkspace /></ToolRoute>} />
+    <Route path="/tools/compare" element={<ToolRoute session={session.data}><MaintenanceWorkspace /></ToolRoute>} />
+    <Route path="/tools/pdfa" element={<ToolRoute session={session.data}><MaintenanceWorkspace /></ToolRoute>} />
     <Route path="/templates" element={<ToolRoute session={session.data}><TemplatesView /></ToolRoute>} />
     <Route path="/settings" element={<Shell session={session.data}><Settings session={session.data} /></Shell>} />
     <Route path="*" element={<Suspense fallback={<div className="boot-state" role="status">Loading…</div>}><NotFoundView /></Suspense>} />

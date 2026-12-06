@@ -393,4 +393,76 @@ export const toolsApi = {
       items: { file: string; status: string; error?: string; saved_bytes?: number; pages?: number }[];
     }>('/batch', f, `docera-batch-${operation}.zip`);
   },
+
+  repairPdf: (source: { file?: File; fileId?: string }, aggressiveRebuild = false) => {
+    const f = new FormData();
+    attachSource(f, source);
+    f.append('aggressive_rebuild', String(aggressiveRebuild));
+    return postBinary<{
+      original_bytes: number;
+      repaired_bytes: number;
+      recovered_pages: number;
+      header_offset_stripped: number;
+      rebuilt_xref: boolean;
+      used_fallback_raster: boolean;
+      verification_passed: boolean;
+      warnings: string[];
+    }>('/repair', f, 'repaired.pdf');
+  },
+
+  comparePdfs: (
+    sourceA: { file?: File; fileId?: string },
+    sourceB: { file?: File; fileId?: string },
+  ) => {
+    const f = new FormData();
+    if (sourceA.file) f.append('file_a', sourceA.file);
+    else if (sourceA.fileId) f.append('file_id_a', sourceA.fileId);
+    if (sourceB.file) f.append('file_b', sourceB.file);
+    else if (sourceB.fileId) f.append('file_id_b', sourceB.fileId);
+    return postJson<{
+      name_a: string;
+      name_b: string;
+      pages_a: number;
+      pages_b: number;
+      compared_pages: number;
+      truncated: boolean;
+      changed_pages: number[];
+      total_added_lines: number;
+      total_removed_lines: number;
+      pages: {
+        page: number;
+        has_changes: boolean;
+        added_lines: number;
+        removed_lines: number;
+        visual_diff_percent: number;
+        diff_lines: { type: 'equal' | 'added' | 'removed'; text: string }[];
+        image_a_url: string | null;
+        image_b_url: string | null;
+        diff_image_url: string | null;
+      }[];
+    }>('/compare', f);
+  },
+
+  convertToPdfa: (
+    source: { file?: File; fileId?: string },
+    conformance: 'pdfa-1b' | 'pdfa-2b' = 'pdfa-2b',
+    title?: string,
+  ) => {
+    const f = new FormData();
+    attachSource(f, source);
+    f.append('conformance', conformance);
+    if (title?.trim()) f.append('title', title.trim());
+    return postBinary<{
+      conformance: string;
+      pdfaid_part: string | null;
+      pdfaid_conformance: string | null;
+      pdf_version: string;
+      page_count: number;
+      icc_profile_embedded: boolean;
+      fonts_checked: number;
+      unembedded_fonts: string[];
+      removed_prohibited_items: string[];
+      warnings: string[];
+    }>('/pdfa', f, 'archival-pdfa.pdf');
+  },
 };

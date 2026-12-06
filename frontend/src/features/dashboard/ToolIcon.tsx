@@ -1,6 +1,6 @@
 import {
-  ArrowUpDown, BookOpen, Combine, Eraser, FileCheck2, FileCode2,
-  FileOutput, FileSpreadsheet, FileText, FolderKanban, Highlighter,
+  Archive, ArrowUpDown, BookOpen, Combine, Eraser, FileCheck2, FileCode2,
+  FileOutput, FileSpreadsheet, FileText, FolderKanban, GitCompare, Highlighter,
   Image, Images, Lock, Minimize2, PenTool, Presentation, RotateCw,
   ScanText, ShieldAlert, Signature, Sparkles, Split, Table, Trash2,
   Unlock, Wrench,
@@ -40,6 +40,8 @@ export function ToolIcon({ name, size = 20, className }: ToolIconProps) {
     case 'Eraser': return <Eraser size={size} className={className} aria-hidden="true" />;
     case 'ShieldAlert': return <ShieldAlert size={size} className={className} aria-hidden="true" />;
     case 'FolderKanban': return <FolderKanban size={size} className={className} aria-hidden="true" />;
+    case 'Archive': return <Archive size={size} className={className} aria-hidden="true" />;
+    case 'GitCompare': return <GitCompare size={size} className={className} aria-hidden="true" />;
     default: return <Wrench size={size} className={className} aria-hidden="true" />;
   }
 }

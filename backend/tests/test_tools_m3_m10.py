@@ -780,3 +780,86 @@ def test_multilingual_pdf_test_corpus_complex_shaping_and_rendering(client):
 
 
 
+
+
+def test_repair_pdf_strips_corrupted_prefix_and_rebuilds(client):
+    """Repair PDF recovers a PDF with prepended transport junk and broken xref offsets."""
+    _session_upload(client, _make_text_pdf(["Boot session"]))
+    clean_pdf = _make_text_pdf(["Recovered Contract Page", "Valid body paragraph"])
+    # Simulate transport corruption: garbage prefix + truncated xref offset tail noise
+    damaged_pdf = b"CORRUPT_HEADER_NOISE_12345" + clean_pdf
+
+    res = client.post(
+        "/api/v1/tools/repair",
+        files={"file": ("broken.pdf", damaged_pdf, "application/pdf")},
+        data={"aggressive_rebuild": "false"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.content[:5] == b"%PDF-"
+    report = json.loads(res.headers["X-Docera-Report"])
+    assert report["recovered_pages"] == 1
+    assert report["header_offset_stripped"] == len(b"CORRUPT_HEADER_NOISE_12345")
+    assert report["verification_passed"] is True
+
+    with pdfplumber.open(io.BytesIO(res.content)) as plum:
+        assert "Recovered Contract Page" in plum.pages[0].extract_text()
+
+
+def test_compare_pdfs_returns_text_and_visual_diffs(client):
+    """Compare PDF identifies added/removed lines and visual pixel differences."""
+    pdf_a = _make_text_pdf(["Clause 1: Standard Payment", "Amount: $1,000"])
+    pdf_b = _make_text_pdf(["Clause 1: Standard Payment", "Amount: $2,500", "Bonus: Approved"])
+    id_a = _session_upload(client, pdf_a, "v1.pdf")
+    id_b = _session_upload(client, pdf_b, "v2.pdf")
+
+    res = client.post(
+        "/api/v1/tools/compare",
+        data={"file_id_a": id_a, "file_id_b": id_b},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["pages_a"] == 1
+    assert body["pages_b"] == 1
+    assert body["changed_pages"] == [1]
+    assert body["total_added_lines"] >= 1
+    assert body["total_removed_lines"] >= 1
+    page_1 = body["pages"][0]
+    assert page_1["has_changes"] is True
+    assert page_1["visual_diff_percent"] > 0
+    assert page_1["diff_image_url"].startswith("data:image/png;base64,")
+
+
+def test_convert_to_pdfa_embeds_icc_and_xmp_metadata(client):
+    """PDF to PDF/A embeds sRGB ICC OutputIntent and pdfaid XMP conformance tags."""
+    import pikepdf
+
+    pdf_bytes = _make_text_pdf(["Archival Ledger 2026"])
+    file_id = _session_upload(client, pdf_bytes, "ledger.pdf")
+
+    res = client.post(
+        "/api/v1/tools/pdfa",
+        data={"file_id": file_id, "conformance": "pdfa-2b", "title": "Archival Ledger"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.content[:5] == b"%PDF-"
+    report = json.loads(res.headers["X-Docera-Report"])
+    assert report["conformance"] == "PDFA-2B"
+    assert report["icc_profile_embedded"] is True
+    assert report["pdfaid_part"] == "2"
+    assert report["pdfaid_conformance"] == "B"
+
+    with pikepdf.open(io.BytesIO(res.content)) as out_pdf:
+        assert "/OutputIntents" in out_pdf.Root
+        with out_pdf.open_metadata() as meta:
+            assert meta.get("pdfaid:part") == "2"
+            assert meta.get("pdfaid:conformance") == "B"
+
+    res_1b = client.post(
+        "/api/v1/tools/pdfa",
+        data={"file_id": file_id, "conformance": "pdfa-1b"},
+    )
+    assert res_1b.status_code == 200, res_1b.text
+    rep_1b = json.loads(res_1b.headers["X-Docera-Report"])
+    assert rep_1b["conformance"] == "PDFA-1B"
+    assert rep_1b["pdfaid_part"] == "1"
+    assert rep_1b["pdf_version"] == "1.4"

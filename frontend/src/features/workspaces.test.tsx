@@ -6,6 +6,7 @@ import { Dashboard } from './dashboard/Dashboard';
 import { RecentDocuments } from './dashboard/RecentDocuments';
 import { CompressWorkspace } from './compress/CompressWorkspace';
 import { SecurityWorkspace } from './security/SecurityWorkspace';
+import { MaintenanceWorkspace } from './maintenance/MaintenanceWorkspace';
 import { api } from '../services/api';
 import { toolsApi } from '../services/toolsApi';
 
@@ -29,6 +30,9 @@ vi.mock('../services/toolsApi', () => ({
     securityInspectMetadata: vi.fn(),
     securityClean: vi.fn(),
     securityRedact: vi.fn(),
+    repairPdf: vi.fn(),
+    comparePdfs: vi.fn(),
+    convertToPdfa: vi.fn(),
   },
 }));
 
@@ -166,5 +170,38 @@ describe('Docera Workspaces Integration', () => {
         }),
       );
     });
+  });
+
+  it('MaintenanceWorkspace supports Repair PDF, Compare PDF, and PDF/A conversion', async () => {
+    vi.mocked(toolsApi.convertToPdfa).mockResolvedValue({
+      blob: new Blob(['%PDF-1.7'], { type: 'application/pdf' }),
+      filename: 'archival-pdfa-2b.pdf',
+      report: {
+        conformance: 'PDFA-2B',
+        pdfaid_part: '2',
+        pdfaid_conformance: 'B',
+        pdf_version: '1.7',
+        page_count: 1,
+        icc_profile_embedded: true,
+        fonts_checked: 1,
+        unembedded_fonts: [],
+        removed_prohibited_items: [],
+        warnings: [],
+      },
+    });
+
+    const { container } = wrap(<MaintenanceWorkspace />, ['/tools/pdfa']);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const pdfFile = new File(['%PDF-1.4\n'], 'ledger.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+    fireEvent.click(screen.getByRole('button', { name: /convert to pdfa-2b/i }));
+    expect(await screen.findByText(/sRGB ICC embedded/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /compare pdf/i }));
+    expect(screen.getByRole('button', { name: /compare pdfs/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('tab', { name: /repair pdf/i }));
+    expect(screen.getByRole('button', { name: /repair pdf/i })).toBeInTheDocument();
   });
 });
