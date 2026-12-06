@@ -5117,7 +5117,8 @@ textarea {
 }
 
 .dashboard-recent-wrap {
-  margin-top: 28px;
+  margin-top: 20px;
+  margin-bottom: 24px;
 }
 
 /* Chained Workflow Strip */
@@ -5801,6 +5802,13 @@ textarea {
   box-sizing: border-box;
   cursor: nwse-resize;
   z-index: 66;
+}
+
+.brand-logo-icon {
+  display: block;
+  border-radius: 6px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 /* Microsoft Word / Canva Text Styles Panel */

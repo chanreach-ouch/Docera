@@ -43,6 +43,13 @@ export function Dashboard({ session }: { session: SessionInfo }) {
         </div>
       </section>
 
+      {/* Recent Documents directly below Upload so uploaded files are immediately accessible */}
+      {!search && (
+        <section id="recent" className="dashboard-recent-wrap" aria-label="Recent documents">
+          <RecentDocuments />
+        </section>
+      )}
+
       {/* Immediate Searchable & Categorized Tool Directory */}
       <section id="tools" className="tools-directory-section" aria-labelledby="tools-heading">
         <div className="directory-header">
@@ -138,13 +145,6 @@ export function Dashboard({ session }: { session: SessionInfo }) {
           </ul>
         )}
       </section>
-
-      {/* Recent Documents Section */}
-      {!search && (
-        <section className="dashboard-recent-wrap" aria-label="Recent documents">
-          <RecentDocuments />
-        </section>
-      )}
     </div>
   );
 }

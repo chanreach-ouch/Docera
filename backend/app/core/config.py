@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from pydantic import Field
@@ -19,3 +20,13 @@ class Settings(BaseSettings):
     secure_cookie: bool = False
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "testserver", "api"]
     allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8080", "http://127.0.0.1:8080", "http://localhost:8000", "http://127.0.0.1:8000", "http://testserver"]
+
+    def model_post_init(self, __context: object) -> None:
+        render_url = (os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+        render_host = (os.getenv("RENDER_EXTERNAL_HOSTNAME") or "").strip()
+        if render_host and render_host not in self.allowed_hosts:
+            self.allowed_hosts = [*self.allowed_hosts, render_host, "*.onrender.com"]
+        if render_url and render_url not in self.allowed_origins:
+            self.allowed_origins = [*self.allowed_origins, render_url]
+        if render_url.startswith("https://") and os.getenv("DOCERA_SECURE_COOKIE") is None:
+            self.secure_cookie = True

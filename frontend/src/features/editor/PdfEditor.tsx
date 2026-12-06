@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDown, ArrowUp, ArrowUpRight,
   Bold, BookMarked, ChevronLeft, ChevronRight, Circle, Clipboard, Columns2,
-  Copy, Download, FileText, Hand, Highlighter, Home, Image as ImageIcon, Italic, Link2,
+  Copy, Download, FileText, Hand, Highlighter, Image as ImageIcon, Italic, Link2,
   Lock, Maximize2, MessageSquare, Minimize2, Minus, MousePointer2, Move, PanelLeftClose,
   PanelLeftOpen, PenTool, Plus, Printer, Redo2, Save, ScanText, Scissors,
   ScrollText, Search, Shield, Signature, SlidersHorizontal, Sparkles, Square, Stamp,
@@ -133,6 +133,11 @@ export default function PdfEditor() {
   const [selectedSpan, setSelectedSpan] = useState<NativeTextSpan | null>(null);
   const [hoveredSpanId, setHoveredSpanId] = useState<string | null>(null);
   const [editingSpanId, setEditingSpanId] = useState<string | null>(null);
+  const [editingObjId, setEditingObjId] = useState<string | null>(null);
+  const editingObjSelectAllRef = useRef(false);
+  const editingObjSnapshotRef = useRef<EditorObject[] | null>(null);
+  const wasSelBeforeDownRef = useRef<string | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const [editClickPoint, setEditClickPoint] = useState<{ clientX: number; clientY: number } | null>(null);
   const [editingText, setEditingText] = useState('');
   const [editingFont, setEditingFont] = useState('');
@@ -596,6 +601,10 @@ export default function PdfEditor() {
           setEditingSpanId(null);
           return;
         }
+        if (editingObjId) {
+          setEditingObjId(null);
+          return;
+        }
         setSelectedIds(new Set());
         setSelectedSpan(null);
         setTool('select');
@@ -659,6 +668,13 @@ export default function PdfEditor() {
       if (e.key === 'Enter' && selectedSpan && !editingSpanId) {
         e.preventDefault();
         setEditingSpanId(selectedSpan.id);
+        return;
+      }
+      if (e.key === 'Enter' && primarySelected?.kind === 'text' && !editingObjId) {
+        e.preventDefault();
+        editingObjSelectAllRef.current = false;
+        editingObjSnapshotRef.current = objects;
+        setEditingObjId(primarySelected.id);
         return;
       }
 
@@ -738,11 +754,11 @@ export default function PdfEditor() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedIds, objects, clipboard, contextMenu, editingSpanId, selectedSpan, tool, nativeEdits, nativeEditsPast, nativeEditsFuture, page, sourceBytes]);
+  }, [selectedIds, objects, clipboard, contextMenu, editingSpanId, editingObjId, primarySelected, selectedSpan, tool, nativeEdits, nativeEditsPast, nativeEditsFuture, page, sourceBytes]);
 
   function addObjectOnPage(pageIndex: number, ptX: number, ptY: number, kind: EditorObjectKind, extra: Partial<EditorObject> = {}) {
     const defaults: Record<EditorObjectKind, Partial<EditorObject>> = {
-      text: { width: 190, height: 32, text: 'Double-click or edit text in panel', fontFamily: 'Helvetica', fontSize: 14, align: 'left', lineHeight: 1.25, color: '#1c302e' },
+      text: { width: 190, height: 32, text: 'Type text...', fontFamily: 'Helvetica', fontSize: 14, align: 'left', lineHeight: 1.25, color: '#1c302e' },
       image: { width: 160, height: 120, color: '#1c302e' },
       signature: { width: 170, height: 60, color: '#10302d' },
       rect: { width: 130, height: 80, color: '#23665a', fillColor: 'transparent', strokeWidth: 2 },
@@ -772,6 +788,11 @@ export default function PdfEditor() {
     };
     pushObjects([...objects, obj]);
     setSelectedIds(new Set([obj.id]));
+    if (kind === 'text') {
+      editingObjSelectAllRef.current = true;
+      editingObjSnapshotRef.current = objects;
+      setEditingObjId(obj.id);
+    }
     if (kind !== 'ink') setTool('select');
     return obj;
   }
@@ -1240,7 +1261,7 @@ export default function PdfEditor() {
       <header className="editor-top-header">
         <div className="editor-top-left">
           <Link to="/" className="editor-home-btn" title={t('editor.home')} aria-label={t('editor.home')}>
-            <Home size={16} aria-hidden="true" />
+            <img src="/docera-icon.png" alt="" width={20} height={20} className="brand-logo-icon" aria-hidden="true" />
             <span className="editor-home-label">Docera</span>
           </Link>
           <div className="editor-doc-tabs" role="tablist" aria-label="Open documents">
@@ -1767,7 +1788,7 @@ export default function PdfEditor() {
             style={{
               gridTemplateColumns: sidebarOpen
                 ? `${sidebarWidth}px minmax(0, 1fr) var(--properties-width)`
-                : '0px minmax(0, 1fr) var(--properties-width)',
+                : 'minmax(0, 1fr) var(--properties-width)',
             }}
           >
             {/* Left Sidebar: Collapsible & Resizable Tool/Navigation Panel */}
@@ -2188,6 +2209,22 @@ export default function PdfEditor() {
                               style={style}
                               onClick={e => {
                                 e.stopPropagation();
+                                if (editingObjId === obj.id) return;
+                                const downPos = pointerDownPosRef.current;
+                                const movedPx = downPos
+                                  ? Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y)
+                                  : 0;
+                                if (
+                                  obj.kind === 'text' &&
+                                  !e.shiftKey &&
+                                  movedPx < 4 &&
+                                  wasSelBeforeDownRef.current === obj.id
+                                ) {
+                                  editingObjSelectAllRef.current = false;
+                                  editingObjSnapshotRef.current = objects;
+                                  setEditingObjId(obj.id);
+                                  return;
+                                }
                                 setSelectedIds(prev => {
                                   if (e.shiftKey) {
                                     const next = new Set(prev);
@@ -2198,9 +2235,23 @@ export default function PdfEditor() {
                                   return new Set([obj.id]);
                                 });
                               }}
+                              onDoubleClick={e => {
+                                if (obj.kind !== 'text') return;
+                                e.stopPropagation();
+                                setSelectedIds(new Set([obj.id]));
+                                editingObjSelectAllRef.current = false;
+                                editingObjSnapshotRef.current = objects;
+                                setEditingObjId(obj.id);
+                              }}
                               onPointerDown={e => {
                                 if (tool !== 'select') return;
+                                if (editingObjId === obj.id) {
+                                  e.stopPropagation();
+                                  return;
+                                }
                                 e.stopPropagation();
+                                wasSelBeforeDownRef.current = selectedIds.size === 1 && selectedIds.has(obj.id) ? obj.id : null;
+                                pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
                                 setSelectedIds(new Set([obj.id]));
                                 setDragState({
                                   kind: 'move',
@@ -2214,24 +2265,112 @@ export default function PdfEditor() {
                                 });
                               }}
                             >
-                              {obj.kind === 'text' && (
+                              {obj.kind === 'text' && editingObjId === obj.id ? (
+                                <textarea
+                                  autoFocus
+                                  aria-label="Edit text box"
+                                  className="inline-added-text-editor"
+                                  value={obj.text || ''}
+                                  placeholder="Type text..."
+                                  ref={el => {
+                                    if (el && editingObjSelectAllRef.current) {
+                                      editingObjSelectAllRef.current = false;
+                                      requestAnimationFrame(() => {
+                                        el.focus();
+                                        el.select();
+                                      });
+                                    }
+                                  }}
+                                  style={{
+                                    width: '100%',
+                                    height: '100%',
+                                    color: obj.color,
+                                    fontSize: `${(obj.fontSize || 14) * scale}px`,
+                                    fontFamily: obj.fontFamily === 'TimesRoman'
+                                      ? "'Times New Roman', Times, serif"
+                                      : obj.fontFamily === 'Courier'
+                                      ? "'Courier New', Courier, monospace"
+                                      : "'DM Sans Variable', 'Inter', Helvetica, Arial, sans-serif",
+                                    fontWeight: obj.bold ? 700 : 400,
+                                    fontStyle: obj.italic ? 'italic' : 'normal',
+                                    textDecoration: [obj.underline ? 'underline' : '', obj.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
+                                    letterSpacing: obj.letterSpacing ? `${obj.letterSpacing * scale}px` : undefined,
+                                    textAlign: obj.align || 'left',
+                                    lineHeight: obj.lineHeight || 1.25,
+                                    background: 'transparent',
+                                    border: 'none',
+                                    outline: 'none',
+                                    resize: 'none',
+                                    margin: 0,
+                                    padding: 0,
+                                    overflow: 'hidden',
+                                    boxSizing: 'border-box',
+                                    whiteSpace: 'pre-wrap',
+                                  }}
+                                  onClick={e => e.stopPropagation()}
+                                  onPointerDown={e => e.stopPropagation()}
+                                  onKeyDown={e => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                                      e.preventDefault();
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  onChange={e => {
+                                    const nextVal = e.target.value;
+                                    const neededH = Math.max(obj.height, Math.ceil((e.target.scrollHeight + 2) / scale));
+                                    setHistory(h => ({
+                                      ...h,
+                                      present: h.present.map(o =>
+                                        o.id === obj.id ? { ...o, text: nextVal, height: neededH } : o,
+                                      ),
+                                    }));
+                                  }}
+                                  onBlur={() => {
+                                    const snap = editingObjSnapshotRef.current;
+                                    editingObjSnapshotRef.current = null;
+                                    setEditingObjId(null);
+                                    if (snap) {
+                                      setHistory(h => {
+                                        const before = snap.find(o => o.id === obj.id);
+                                        const after = h.present.find(o => o.id === obj.id);
+                                        if (before && after && before.text !== after.text) {
+                                          return {
+                                            ...h,
+                                            past: [...h.past.slice(-49), snap],
+                                            future: [],
+                                          };
+                                        }
+                                        return h;
+                                      });
+                                    }
+                                  }}
+                                />
+                              ) : obj.kind === 'text' ? (
                                 <div
                                   style={{
+                                    width: '100%',
+                                    height: '100%',
                                     color: obj.color,
                                     fontSize: (obj.fontSize || 14) * scale,
-                                    fontFamily: obj.fontFamily,
+                                    fontFamily: obj.fontFamily === 'TimesRoman'
+                                      ? "'Times New Roman', Times, serif"
+                                      : obj.fontFamily === 'Courier'
+                                      ? "'Courier New', Courier, monospace"
+                                      : "'DM Sans Variable', 'Inter', Helvetica, Arial, sans-serif",
                                     fontWeight: obj.bold ? 700 : 400,
                                     fontStyle: obj.italic ? 'italic' : 'normal',
                                     textDecoration: [obj.underline ? 'underline' : '', obj.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
                                     letterSpacing: obj.letterSpacing ? `${obj.letterSpacing * scale}px` : undefined,
                                     textAlign: obj.align,
-                                    lineHeight: obj.lineHeight,
+                                    lineHeight: obj.lineHeight || 1.25,
                                     whiteSpace: 'pre-wrap',
+                                    wordBreak: 'break-word',
                                   }}
                                 >
-                                  {obj.text}
+                                  {obj.text || 'Double-click to type'}
                                 </div>
-                              )}
+                              ) : null}
                               {(obj.kind === 'image' || obj.kind === 'signature') && obj.imageDataUrl && (
                                 <img src={obj.imageDataUrl} alt={obj.kind} style={{ width: '100%', height: '100%', objectFit: obj.lockAspectRatio !== false ? 'contain' : 'fill', pointerEvents: 'none' }} />
                               )}
