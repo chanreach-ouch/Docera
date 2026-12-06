@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
@@ -78,7 +79,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(tools_router)
     app.add_middleware(BoundaryMiddleware, settings=settings)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+
+    class RenderSafeTrustedHost:
+        def __init__(self, asgi_app):
+            self.trusted = TrustedHostMiddleware(asgi_app, allowed_hosts=settings.allowed_hosts)
+            self.inner = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if os.getenv("RENDER") == "true" and scope["type"] == "http" and scope.get("path") == "/api/v1/health":
+                return await self.inner(scope, receive, send)
+            return await self.trusted(scope, receive, send)
+
+    app.add_middleware(RenderSafeTrustedHost)
     return app
 
 

@@ -103,7 +103,10 @@ export default function PdfEditor() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Desktop-class shell state (Sidebar tabs, resizable width, outline, search, mobile properties sheet, fullscreen)
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 768);
+  const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 900 : true));
+  const closeSidebarOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) setSidebarOpen(false);
+  };
   const [sidebarTab, setSidebarTab] = useState<EditorSidebarTab>('tools');
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [resizingSidebar, setResizingSidebar] = useState(false);
@@ -1318,7 +1321,7 @@ export default function PdfEditor() {
             </button>
             <button
               type="button"
-              className="icon-button"
+              className="icon-button hide-sm"
               title="Search (Ctrl+F)"
               aria-label={t('editor.searchTab')}
               onClick={() => {
@@ -1331,7 +1334,7 @@ export default function PdfEditor() {
             </button>
             <button
               type="button"
-              className="icon-button"
+              className="icon-button hide-sm"
               title={t('editor.print')}
               aria-label={t('editor.print')}
               onClick={() => window.print()}
@@ -1791,6 +1794,16 @@ export default function PdfEditor() {
                 : 'minmax(0, 1fr) var(--properties-width)',
             }}
           >
+            {(sidebarOpen || mobilePropsOpen) && (
+              <div
+                className="editor-mobile-backdrop"
+                aria-hidden="true"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  setMobilePropsOpen(false);
+                }}
+              />
+            )}
             {/* Left Sidebar: Collapsible & Resizable Tool/Navigation Panel */}
             <aside
               className={`editor-sidebar ${sidebarOpen ? 'is-open' : 'is-collapsed'}`}
@@ -1818,25 +1831,25 @@ export default function PdfEditor() {
               {sidebarTab === 'tools' && (
                 <div className="editor-tool-panel-list">
                   <div className="editor-panel-section-title">{t('editor.toolsTab')}</div>
-                  <button type="button" className={`editor-panel-item ${tool === 'edit-text' ? 'active' : ''}`} onClick={() => { setTool('edit-text'); setSelectedIds(new Set()); if (sourceBytes) void loadSpansForPage(page); }}>
+                  <button type="button" className={`editor-panel-item ${tool === 'edit-text' ? 'active' : ''}`} onClick={() => { setTool('edit-text'); setSelectedIds(new Set()); if (sourceBytes) void loadSpansForPage(page); closeSidebarOnMobile(); }}>
                     <PenTool size={15} /> <span>{t('editor.editText')}</span>
                   </button>
-                  <button type="button" className={`editor-panel-item ${tool === 'text' ? 'active' : ''}`} onClick={() => { setTool('text'); setSelectedSpan(null); }}>
+                  <button type="button" className={`editor-panel-item ${tool === 'text' ? 'active' : ''}`} onClick={() => { setTool('text'); setSelectedSpan(null); closeSidebarOnMobile(); }}>
                     <Type size={15} /> <span>{t('editor.addText')}</span>
                   </button>
-                  <button type="button" className="editor-panel-item" onClick={() => imageInputRef.current?.click()}>
+                  <button type="button" className="editor-panel-item" onClick={() => { imageInputRef.current?.click(); closeSidebarOnMobile(); }}>
                     <ImageIcon size={15} /> <span>{t('editor.addImage')}</span>
                   </button>
-                  <button type="button" className="editor-panel-item" onClick={() => setShowSigModal(true)}>
+                  <button type="button" className="editor-panel-item" onClick={() => { setShowSigModal(true); closeSidebarOnMobile(); }}>
                     <Signature size={15} /> <span>{t('editor.sign')}</span>
                   </button>
-                  <button type="button" className={`editor-panel-item ${tool === 'highlight' ? 'active' : ''}`} onClick={() => setTool('highlight')}>
+                  <button type="button" className={`editor-panel-item ${tool === 'highlight' ? 'active' : ''}`} onClick={() => { setTool('highlight'); closeSidebarOnMobile(); }}>
                     <Highlighter size={15} /> <span>Highlight</span>
                   </button>
-                  <button type="button" className={`editor-panel-item ${tool === 'note' ? 'active' : ''}`} onClick={() => setTool('note')}>
+                  <button type="button" className={`editor-panel-item ${tool === 'note' ? 'active' : ''}`} onClick={() => { setTool('note'); closeSidebarOnMobile(); }}>
                     <StickyNote size={15} /> <span>Sticky Note</span>
                   </button>
-                  <button type="button" className={`editor-panel-item ${tool === 'stamp' ? 'active' : ''}`} onClick={() => setTool('stamp')}>
+                  <button type="button" className={`editor-panel-item ${tool === 'stamp' ? 'active' : ''}`} onClick={() => { setTool('stamp'); closeSidebarOnMobile(); }}>
                     <Stamp size={15} /> <span>Stamp</span>
                   </button>
                   <div className="editor-panel-divider" />
@@ -3271,10 +3284,12 @@ export default function PdfEditor() {
               <button type="button" className="icon-button small" title="Next page" aria-label="Next page" disabled={page >= data.page_count} onClick={() => goToPage(page + (viewMode === 'two-page' ? 2 : 1))}>
                 <ChevronRight size={14} />
               </button>
-              <div className="toolbar-divider" />
-              <button type="button" className={`icon-button small ${viewMode === 'continuous' ? 'tool-active' : ''}`} title={t('editor.continuous')} onClick={() => setViewMode('continuous')}><ScrollText size={13} /></button>
-              <button type="button" className={`icon-button small ${viewMode === 'single' ? 'tool-active' : ''}`} title={t('editor.singlePage')} onClick={() => setViewMode('single')}><Square size={12} /></button>
-              <button type="button" className={`icon-button small ${viewMode === 'two-page' ? 'tool-active' : ''}`} title={t('editor.twoPage')} onClick={() => setViewMode('two-page')}><Columns2 size={13} /></button>
+              <span className="statusbar-group hide-sm">
+                <div className="toolbar-divider" />
+                <button type="button" className={`icon-button small ${viewMode === 'continuous' ? 'tool-active' : ''}`} title={t('editor.continuous')} onClick={() => setViewMode('continuous')}><ScrollText size={13} /></button>
+                <button type="button" className={`icon-button small ${viewMode === 'single' ? 'tool-active' : ''}`} title={t('editor.singlePage')} onClick={() => setViewMode('single')}><Square size={12} /></button>
+                <button type="button" className={`icon-button small ${viewMode === 'two-page' ? 'tool-active' : ''}`} title={t('editor.twoPage')} onClick={() => setViewMode('two-page')}><Columns2 size={13} /></button>
+              </span>
             </div>
 
             <div className="statusbar-group">
@@ -3314,7 +3329,7 @@ export default function PdfEditor() {
               </button>
               <button
                 type="button"
-                className="icon-button small"
+                className="icon-button small hide-sm"
                 title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                 aria-label="Toggle fullscreen"
                 onClick={() => void toggleFullscreen()}

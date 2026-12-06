@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: docera
+    name: docera-api
     runtime: docker
-    dockerfilePath: ./Dockerfile.render
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
     plan: free
     healthCheckPath: /api/v1/health
     envVars:

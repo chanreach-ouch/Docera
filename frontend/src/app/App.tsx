@@ -103,7 +103,7 @@ function Shell({ session, children }: { session?: SessionInfo; children: React.R
 
   useEffect(() => {
     setMobileNavOpen(false);
-  }, [location.pathname, location.hash]);
+  }, [location.pathname, location.search, location.hash]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
