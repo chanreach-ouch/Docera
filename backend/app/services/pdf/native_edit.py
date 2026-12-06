@@ -224,6 +224,9 @@ def extract_text_spans(pdf_bytes: bytes, page_number: int) -> dict:
     except Exception as exc:
         raise AppError("invalid_pdf", "Failed to parse PDF document for text inspection.", 422) from exc
 
+    if doc.is_encrypted:
+        raise AppError("encrypted_pdf", "Unlock this password-protected PDF before running this tool.", 422)
+
     if page_number < 1 or page_number > len(doc):
         raise AppError("invalid_request", f"Page {page_number} is out of bounds (1-{len(doc)}).", 422)
 
@@ -315,7 +318,7 @@ def extract_text_spans(pdf_bytes: bytes, page_number: int) -> dict:
     }
 
 
-def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
+def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict], *, fast_preview: bool = False) -> bytes:
     """
     Apply genuine text replacements into the PDF.
     Uses Strategy B (genuine stream redaction without white masking + high-fidelity text reconstruction)
@@ -328,6 +331,9 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     except Exception as exc:
         raise AppError("invalid_pdf", "Failed to parse PDF document for editing.", 422) from exc
+
+    if doc.is_encrypted:
+        raise AppError("encrypted_pdf", "Unlock this password-protected PDF before running this tool.", 422)
 
     page_edits: dict[int, list[dict]] = {}
     for e in edits:
@@ -384,6 +390,17 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
 
         # Step 2: Handle font registration and text insertions
         noto_dir = Path(__file__).resolve().parent.parent.parent / "fonts" / "noto"
+        inserted_font_aliases: dict[str, str] = {}
+
+        def get_or_insert_font(font_path_str: str, alias_prefix: str) -> str:
+            cached = inserted_font_aliases.get(font_path_str)
+            if cached:
+                return cached
+            alias_name = f"{alias_prefix}_{page_num}_{len(inserted_font_aliases)}"
+            page.insert_font(fontfile=font_path_str, fontname=alias_name)
+            inserted_font_aliases[font_path_str] = alias_name
+            return alias_name
+
         for idx, e in enumerate(text_edits):
             origin = e.get("target_origin") or e.get("origin")
             new_text = str(e.get("new_text", ""))
@@ -448,10 +465,8 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
                 }
                 mupdf_font = pymupdf_font_map.get(std_font, "helv")
                 if noto_font_file is not None:
-                    alias_latin = f"DoceraSans_{page_num}_{idx}"
                     try:
-                        page.insert_font(fontfile=str(noto_font_file), fontname=alias_latin)
-                        mupdf_font = alias_latin
+                        mupdf_font = get_or_insert_font(str(noto_font_file), "DoceraSans")
                     except Exception:
                         pass
                 lines = new_text.split("\n")
@@ -506,10 +521,8 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
                             else:
                                 nfile = noto_dir / "NotoSans-Regular.ttf"
                             if nfile.exists():
-                                r_alias = f"DoceraSansRun_{page_num}_{idx}_{int(r_bold)}_{int(r_italic)}"
                                 try:
-                                    page.insert_font(fontfile=str(nfile), fontname=r_alias)
-                                    resolved = r_alias
+                                    resolved = get_or_insert_font(str(nfile), "DoceraSans")
                                 except Exception:
                                     pass
                         run_font_cache[key] = resolved
@@ -608,7 +621,7 @@ def apply_native_text_edits(pdf_bytes: bytes, edits: list[dict]) -> bytes:
                             lrect = pymupdf.Rect(draw_x, l_origin[1] - font_size * 0.85, draw_x + rendered_w, l_origin[1] + font_size * 0.2)
                             page.insert_link({"kind": pymupdf.LINK_URI, "from": lrect, "uri": link_url})
 
-    intermediate_pdf = doc.tobytes(garbage=3, deflate=True)
+    intermediate_pdf = doc.tobytes(garbage=0 if fast_preview else 3, deflate=True)
 
     if not has_complex_edits:
         return intermediate_pdf

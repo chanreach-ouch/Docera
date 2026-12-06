@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useI18n } from '../../i18n/I18nContext';
-import { api, fileUrl, uploadPdf } from '../../services/api';
+import { api, ApiError, fileUrl, uploadPdf } from '../../services/api';
 import { toolsApi } from '../../services/toolsApi';
 import { fileSize } from '../../services/format';
 import { ErrorNotice } from '../../components/ErrorNotice';
@@ -195,8 +195,40 @@ export default function PdfEditor() {
   const pagesStackRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef<number>(1);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const serverFileMissingRef = useRef(false);
 
   const data = fileQuery.data;
+
+  const buildSourcePdfFile = useCallback(() => {
+    if (!sourceBytes) return null;
+    return new File(
+      [sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength) as ArrayBuffer],
+      data?.filename || 'doc.pdf',
+      { type: 'application/pdf' },
+    );
+  }, [sourceBytes, data?.filename]);
+
+  const withWorkspaceSourceFallback = useCallback(
+    async <T,>(run: (source: { file?: File; fileId?: string }) => Promise<T>): Promise<T> => {
+      if (data?.id && !serverFileMissingRef.current) {
+        try {
+          return await run({ fileId: data.id });
+        } catch (err) {
+          const canFallback =
+            err instanceof ApiError &&
+            (err.code === 'file_not_found' || err.code === 'session_required' || err.code === 'invalid_request');
+          if (!canFallback || !sourceBytes) throw err;
+          serverFileMissingRef.current = true;
+        }
+      }
+      const fallbackFile = buildSourcePdfFile();
+      if (!fallbackFile) {
+        throw new Error('Source PDF is still loading.');
+      }
+      return run({ file: fallbackFile });
+    },
+    [data?.id, sourceBytes, buildSourcePdfFile],
+  );
   const objects = history.present;
   const selectedObjects = objects.filter(o => selectedIds.has(o.id));
   const primarySelected = selectedObjects.length === 1 ? selectedObjects[0] : null;
@@ -320,15 +352,12 @@ export default function PdfEditor() {
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
-      if (!sourceBytes || !data) return;
+      if (!data || (!data.id && !sourceBytes)) return;
       setIsPreviewSyncing(true);
       try {
-        const f = new File(
-          [sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength) as ArrayBuffer],
-          data.filename,
-          { type: 'application/pdf' },
+        const res = await withWorkspaceSourceFallback(source =>
+          toolsApi.nativeApplyEdits(source, editsList, controller.signal, true),
         );
-        const res = await toolsApi.nativeApplyEdits({ file: f }, editsList, controller.signal);
         const arrayBuf = await res.blob.arrayBuffer();
         if (controller.signal.aborted) return;
 
@@ -357,18 +386,19 @@ export default function PdfEditor() {
           setIsPreviewSyncing(false);
         }
       }
-    }, 200);
+    }, 400);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [nativeEdits, nativeImageEdits, sourceBytes, data]);
+  }, [nativeEdits, nativeImageEdits, sourceBytes, data, withWorkspaceSourceFallback]);
 
   const validId = data?.id;
 
   useEffect(() => {
     if (!validId) return;
+    serverFileMissingRef.current = false;
     let disposed = false;
     setPdf(null);
     setPreviewPdf(prev => {
@@ -973,15 +1003,12 @@ export default function PdfEditor() {
   }
 
   async function loadSpansForPage(pageNum: number) {
-    if (nativeSpansByPage[pageNum] || loadingSpansPages[pageNum] || !sourceBytes) return;
+    if (nativeSpansByPage[pageNum] || loadingSpansPages[pageNum] || (!data?.id && !sourceBytes)) return;
     setLoadingSpansPages(prev => ({ ...prev, [pageNum]: true }));
     try {
-      const f = new File(
-        [sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength) as ArrayBuffer],
-        data?.filename || 'doc.pdf',
-        { type: 'application/pdf' },
+      const res = await withWorkspaceSourceFallback(source =>
+        toolsApi.nativeTextSpans(source, pageNum),
       );
-      const res = await toolsApi.nativeTextSpans({ file: f }, pageNum);
       const cleanedSpans = (res.spans || []).map(s => ({
         ...s,
         text: repairLegacyKhmerArtifacts(s.text),
@@ -996,12 +1023,12 @@ export default function PdfEditor() {
   }
 
   useEffect(() => {
-    if (tool === 'edit-text' && sourceBytes && data?.pages) {
+    if (tool === 'edit-text' && (data?.id || sourceBytes) && data?.pages) {
       data.pages.forEach(p => {
         void loadSpansForPage(p.index + 1);
       });
     }
-  }, [tool, !!sourceBytes, data?.pages]);
+  }, [tool, data?.id, !!sourceBytes, data?.pages]);
 
   function pushNativeEdits(updater: (prev: Record<string, NativeTextEdit>) => Record<string, NativeTextEdit>) {
     setNativeEditsPast(prev => [...prev.slice(-49), nativeEdits]);
@@ -1139,12 +1166,9 @@ export default function PdfEditor() {
           currentBytes = previewBytes;
         } else {
           setStatusMsg(`Applying ${editsList.length} genuine native edits to PDF...`);
-          const f = new File(
-            [sourceBytes.buffer.slice(sourceBytes.byteOffset, sourceBytes.byteOffset + sourceBytes.byteLength) as ArrayBuffer],
-            data.filename,
-            { type: 'application/pdf' },
+          const res = await withWorkspaceSourceFallback(source =>
+            toolsApi.nativeApplyEdits(source, editsList),
           );
-          const res = await toolsApi.nativeApplyEdits({ file: f }, editsList);
           currentBytes = new Uint8Array(await res.blob.arrayBuffer());
         }
       }

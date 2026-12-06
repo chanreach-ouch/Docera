@@ -212,10 +212,12 @@ export const toolsApi = {
     source: { file?: File; fileId?: string },
     edits: readonly object[],
     signal?: AbortSignal,
+    fastPreview = false,
   ) => {
     const f = new FormData();
     attachSource(f, source);
     f.append('edits_json', JSON.stringify(edits));
+    if (fastPreview) f.append('fast_preview', 'true');
     return postBinary<{ edits_applied: number }>('/native/apply-edits', f, 'edited.pdf', signal);
   },
 

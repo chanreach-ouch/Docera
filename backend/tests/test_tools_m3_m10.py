@@ -548,6 +548,18 @@ def test_native_text_spans_and_true_editing(client):
     edited_pdf = res_edit.content
     assert edited_pdf[:5] == b"%PDF-"
 
+    # 2b. Fast preview path skips heavy cross-object GC while returning identical edited text
+    res_preview = client.post(
+        "/api/v1/tools/native/apply-edits",
+        data={"file_id": file_id, "edits_json": json.dumps(edits), "fast_preview": "true"},
+    )
+    assert res_preview.status_code == 200, res_preview.text
+    assert res_preview.content[:5] == b"%PDF-"
+    with pdfplumber.open(io.BytesIO(res_preview.content)) as plum_fast:
+        txt_fast = plum_fast.pages[0].extract_text()
+        assert "David Lee" in txt_fast
+        assert "John Smith" not in txt_fast
+
     # 3. Independent verification via pdfplumber
     with pdfplumber.open(io.BytesIO(edited_pdf)) as plum:
         txt = plum.pages[0].extract_text()

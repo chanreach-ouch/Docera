@@ -58,6 +58,7 @@ def _read_source_pdf(
     file_id: str | None,
     *,
     allow_encrypted: bool = False,
+    skip_encryption_check: bool = False,
 ) -> tuple[bytes, str]:
     """Load PDF bytes either from an uploaded file or an owned workspace document."""
     if file is not None:
@@ -83,7 +84,7 @@ def _read_source_pdf(
 
     if not raw[:8].startswith(b"%PDF-"):
         raise AppError("invalid_pdf", "This file does not have a valid PDF header.", 422)
-    if not allow_encrypted:
+    if not allow_encrypted and not skip_encryption_check:
         try:
             reader = pypdf.PdfReader(io.BytesIO(raw), strict=False)
             if reader.is_encrypted:
@@ -353,7 +354,7 @@ def tool_native_text_spans(
     Extract structured text spans from a PDF page for interactive canvas selection and in-place editing.
     Returns bounding boxes, font metadata, sizes, and colors.
     """
-    raw, _ = _read_source_pdf(request, owner, file, file_id)
+    raw, _ = _read_source_pdf(request, owner, file, file_id, skip_encryption_check=True)
     return extract_text_spans(raw, page)
 
 
@@ -364,6 +365,7 @@ def tool_native_apply_edits(
     edits_json: Annotated[str, Form()],
     file_id: Annotated[str | None, Form()] = None,
     file: UploadFile | None = File(default=None),
+    fast_preview: Annotated[bool, Form()] = False,
 ):
     """
     Apply genuine text edits to existing PDF text.
@@ -376,8 +378,8 @@ def tool_native_apply_edits(
             raise ValueError()
     except Exception as exc:
         raise AppError("invalid_request", "Invalid edits payload; must be a JSON array.", 422) from exc
-    raw, name = _read_source_pdf(request, owner, file, file_id)
-    updated = apply_native_text_edits(raw, edits)
+    raw, name = _read_source_pdf(request, owner, file, file_id, skip_encryption_check=True)
+    updated = apply_native_text_edits(raw, edits, fast_preview=fast_preview)
     return _binary_response(updated, f"{_stem(name)}-edited.pdf", "application/pdf", {"edits_applied": len(edits)})
 
 
