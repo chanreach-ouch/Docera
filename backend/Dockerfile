@@ -3,7 +3,8 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    PORT=8000
+    PORT=8000 \
+    DOCERA_DATA_DIR=/app/data
 
 # Install runtime dependencies: poppler-utils (pdf images), qpdf, tesseract OCR, fonts
 RUN apt-get update && apt-get install -y --no-install-recommends \

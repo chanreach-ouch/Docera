@@ -5,10 +5,18 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _default_data_dir() -> Path:
+    resolved = Path(__file__).resolve()
+    parent = resolved.parents[3]
+    if parent == parent.parent:
+        return resolved.parents[2] / "data"
+    return parent / ".docera-data"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DOCERA_", env_file=".env", extra="ignore")
 
-    data_dir: Path = Path(__file__).resolve().parents[3] / ".docera-data"
+    data_dir: Path = Field(default_factory=_default_data_dir)
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     max_pages: int = Field(default=500, ge=1, le=1000)
     retention_seconds: int = Field(default=24 * 3600, ge=60)
