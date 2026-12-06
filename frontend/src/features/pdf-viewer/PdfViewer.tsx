@@ -13,6 +13,7 @@ import { expiryLabel, fileSize } from '../../services/format';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { PageCanvas } from './PageCanvas';
 import { fitScale, formatPdfLoadError, loadPdf, pageDimensions } from './pdf';
+import { usePinchZoom } from './usePinchZoom';
 
 type ViewMode = 'continuous' | 'single' | 'two-page';
 type ReaderSidebarTab = 'pages' | 'outline' | 'search';
@@ -45,6 +46,7 @@ export default function PdfViewer() {
   const [viewport, setViewport] = useState({ width: 1000, height: 800 });
   const viewerRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const pagesStackRef = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const pageInput = useRef<HTMLInputElement>(null);
   const data = fileQuery.data;
@@ -131,6 +133,12 @@ export default function PdfViewer() {
   const dimensions = currentInfo ? pageDimensions(currentInfo.width, currentInfo.height, rotation) : { width: 612, height: 792 };
   const effectiveViewportW = viewMode === 'two-page' ? Math.max(300, (viewport.width - 36) / 2) : viewport.width;
   const scale = typeof zoom === 'number' ? zoom : fitScale(dimensions.width, dimensions.height, effectiveViewportW, viewport.height, zoom);
+
+  usePinchZoom(scroll, pagesStackRef, scale, setZoom, {
+    minScale: 0.1,
+    maxScale: 3,
+    enabled: Boolean(pdf),
+  });
 
   useEffect(() => {
     const el = scroll.current;
@@ -344,7 +352,7 @@ export default function PdfViewer() {
           )}
         </aside>
         <div ref={scroll} className="document-scroll" tabIndex={0} aria-label="PDF document pages">
-          <div className={`pages-stack ${viewMode === 'two-page' ? 'two-page-spread' : ''}`}>
+          <div ref={pagesStackRef} className={`pages-stack ${viewMode === 'two-page' ? 'two-page-spread' : ''}`}>
             {displayedPages.map(info => (
               <PageCanvas key={info.index} pdf={pdf} info={info} scale={scale} rotation={rotation} search={search} onActive={index => setPage(index + 1)} />
             ))}

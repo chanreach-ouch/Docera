@@ -18,6 +18,7 @@ import { fileSize } from '../../services/format';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import { PageCanvas } from '../pdf-viewer/PageCanvas';
 import { fitScale, formatPdfLoadError, loadPdf, loadPdfFromData, pageDimensions } from '../pdf-viewer/pdf';
+import { usePinchZoom } from '../pdf-viewer/usePinchZoom';
 import {
   cleanPdfFontName,
   hasKhmerText,
@@ -191,6 +192,7 @@ export default function PdfEditor() {
   } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pagesStackRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef<number>(1);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
@@ -547,6 +549,12 @@ export default function PdfEditor() {
   const effectiveViewportW = viewMode === 'two-page' ? Math.max(300, (viewport.width - 36) / 2) : viewport.width;
   const scale = typeof zoom === 'number' ? zoom : fitScale(dims.width, dims.height, effectiveViewportW, viewport.height, zoom);
   scaleRef.current = scale;
+
+  usePinchZoom(scrollRef, pagesStackRef, scale, setZoom, {
+    minScale: 0.2,
+    maxScale: 3.5,
+    enabled: Boolean(pdf),
+  });
 
   function pushObjects(next: EditorObject[]) {
     setHistory(h => commitHistory(h, next));
@@ -1979,7 +1987,7 @@ export default function PdfEditor() {
                 }
               }}
             >
-              <div className={`pages-stack ${viewMode === 'two-page' ? 'two-page-spread' : ''}`}>
+              <div ref={pagesStackRef} className={`pages-stack ${viewMode === 'two-page' ? 'two-page-spread' : ''}`}>
                 {displayedPages.map(info => {
                   const pageObjs = objects.filter(o => o.pageIndex === info.index);
                   return (

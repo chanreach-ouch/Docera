@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fitScale, pageDimensions } from './pdf';
+import { computePinchTarget } from './usePinchZoom';
 
 describe('pdf viewer geometry helpers', () => {
   it('swaps page dimensions on 90 and 270 degree rotations', () => {
@@ -18,5 +19,19 @@ describe('pdf viewer geometry helpers', () => {
 
     expect(fitScale(10, 10, 10000, 10000, 'width')).toBe(3);
     expect(fitScale(50000, 50000, 200, 200, 'page')).toBe(0.1);
+  });
+
+  it('computes clamped pinch-to-zoom scales and visual scale ratios', () => {
+    const zoomIn = computePinchTarget(0.55, 100, 200, 0.2, 3.5);
+    expect(zoomIn.nextScale).toBeCloseTo(1.1, 3);
+    expect(zoomIn.visualRatio).toBeCloseTo(2, 3);
+
+    const cappedMax = computePinchTarget(2.5, 100, 300, 0.2, 3.5);
+    expect(cappedMax.nextScale).toBe(3.5);
+    expect(cappedMax.visualRatio).toBeCloseTo(1.4, 3);
+
+    const cappedMin = computePinchTarget(0.6, 200, 40, 0.2, 3.5);
+    expect(cappedMin.nextScale).toBe(0.2);
+    expect(cappedMin.visualRatio).toBeCloseTo(0.2 / 0.6, 3);
   });
 });
