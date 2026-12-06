@@ -363,9 +363,10 @@ export default function PdfEditor() {
     };
   }, [nativeEdits, nativeImageEdits, sourceBytes, data]);
 
+  const validId = data?.id;
+
   useEffect(() => {
-    const docId = data?.id || id;
-    if (!docId) return;
+    if (!validId) return;
     let disposed = false;
     setPdf(null);
     setPreviewPdf(prev => {
@@ -375,7 +376,7 @@ export default function PdfEditor() {
     setPreviewBytes(null);
     setLoadError(null);
 
-    const task = loadPdf(fileUrl(docId));
+    const task = loadPdf(fileUrl(validId));
     void task.promise
       .then(async value => {
         if (disposed) return;
@@ -424,7 +425,7 @@ export default function PdfEditor() {
         }
       });
 
-    void fetch(fileUrl(docId), { credentials: 'same-origin' })
+    void fetch(fileUrl(validId), { credentials: 'same-origin' })
       .then(r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.arrayBuffer();
@@ -438,7 +439,7 @@ export default function PdfEditor() {
       disposed = true;
       void task.destroy().catch(() => undefined);
     };
-  }, [data?.id, id, loadAttempt]);
+  }, [validId, loadAttempt]);
 
   useEffect(() => {
     if (!scrollRef.current) return;
@@ -1357,7 +1358,7 @@ export default function PdfEditor() {
           <Link to="/" className="text-link">Return to workspace</Link>
         </div>
       )}
-      {loadError && (
+      {!fileQuery.error && loadError && (
         <div className="viewer-error">
           <ErrorNotice error={loadError} onRetry={() => setLoadAttempt(v => v + 1)} />
           <Link to="/" className="text-link">Return to workspace</Link>

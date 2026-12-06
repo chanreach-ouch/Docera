@@ -67,7 +67,7 @@ export function PageCanvas({ pdf, info, scale, rotation, thumbnail = false, sear
         const page = await pdf.getPage(info.index + 1);
         if (disposed) return;
         const viewport = page.getViewport({ scale, rotation: (page.rotate + rotation) % 360 });
-        const density = Math.min(window.devicePixelRatio || 1, thumbnail ? 1 : 1.5, Math.sqrt(8_000_000 / (viewport.width * viewport.height)), 16384 / Math.max(viewport.width, viewport.height));
+        const density = Math.min(window.devicePixelRatio || 1, thumbnail ? 1 : 3, Math.sqrt(8_000_000 / (viewport.width * viewport.height)), 16384 / Math.max(viewport.width, viewport.height));
         canvasElement.width = Math.max(1, Math.floor(viewport.width * density));
         canvasElement.height = Math.max(1, Math.floor(viewport.height * density));
         task = page.render({ canvas: canvasElement, viewport, transform: density === 1 ? undefined : [density, 0, 0, density, 0, 0] });

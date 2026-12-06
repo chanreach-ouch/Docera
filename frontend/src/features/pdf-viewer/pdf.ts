@@ -50,14 +50,24 @@ export function formatPdfLoadError(err: unknown): Error {
     if (e.name === 'InvalidPDFException' || e.message?.toLowerCase().includes('invalid pdf')) {
       return new Error('The document appears to be corrupted or is not a valid PDF file.');
     }
-    if (e.name === 'MissingPDFException' || (e.name === 'UnexpectedResponseException' && e.status === 404)) {
+    if (
+      e.name === 'MissingPDFException' ||
+      ((e.name === 'UnexpectedResponseException' || e.message?.includes('Unexpected server response')) &&
+        (e.status === 404 || /\(404\)/.test(e.message || '')))
+    ) {
       return new Error('The document was not found or has expired. Please re-upload your document.');
     }
-    if (e.name === 'UnexpectedResponseException' && (e.status === 401 || e.status === 403)) {
+    if (
+      (e.name === 'UnexpectedResponseException' || e.message?.includes('Unexpected server response')) &&
+      (e.status === 401 || e.status === 403 || /\(40[13]\)/.test(e.message || ''))
+    ) {
       return new Error('Your session has expired. Please refresh the page or upload your file again.');
     }
-    if (e.name === 'UnexpectedResponseException' && e.status && e.status >= 500) {
-      return new Error(`Server error (${e.status}) while retrieving the PDF. Please retry.`);
+    if (
+      (e.name === 'UnexpectedResponseException' || e.message?.includes('Unexpected server response')) &&
+      ((e.status && e.status >= 500) || /\(5\d\d\)/.test(e.message || ''))
+    ) {
+      return new Error(`Server error (${e.status || '500'}) while retrieving the PDF. Please retry.`);
     }
     if (e.message && !e.message.toLowerCase().includes('worker was destroyed')) {
       return new Error(`Could not load PDF in editor: ${e.message}`);
