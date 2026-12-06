@@ -3178,6 +3178,10 @@ textarea {
   min-width: 180px;
 }
 
+.editor-mobile-backdrop {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .editor-workspace {
     --statusbar-height: 42px;
@@ -3188,6 +3192,7 @@ textarea {
   }
 
   .editor-mobile-backdrop {
+    display: block;
     position: fixed;
     inset: 0;
     z-index: 44;

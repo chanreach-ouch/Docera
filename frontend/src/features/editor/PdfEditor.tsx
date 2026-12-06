@@ -1787,6 +1787,16 @@ export default function PdfEditor() {
             </div>
           )}
 
+          {(sidebarOpen || mobilePropsOpen) && (
+            <div
+              className="editor-mobile-backdrop"
+              aria-hidden="true"
+              onClick={() => {
+                setSidebarOpen(false);
+                setMobilePropsOpen(false);
+              }}
+            />
+          )}
           <div
             className="editor-body"
             style={{
@@ -1795,16 +1805,6 @@ export default function PdfEditor() {
                 : 'minmax(0, 1fr) var(--properties-width)',
             }}
           >
-            {(sidebarOpen || mobilePropsOpen) && (
-              <div
-                className="editor-mobile-backdrop"
-                aria-hidden="true"
-                onClick={() => {
-                  setSidebarOpen(false);
-                  setMobilePropsOpen(false);
-                }}
-              />
-            )}
             {/* Left Sidebar: Collapsible & Resizable Tool/Navigation Panel */}
             <aside
               className={`editor-sidebar ${sidebarOpen ? 'is-open' : 'is-collapsed'}`}
